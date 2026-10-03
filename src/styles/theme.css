@@ -1,0 +1,29 @@
+:root {
+  color-scheme: dark;
+  font-family:
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    "Segoe UI Variable",
+    "Segoe UI",
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  --bg-deep: rgba(164, 176, 178, 0.36);
+  --bg-panel: rgba(218, 226, 227, 0.22);
+  --bg-panel-strong: rgba(238, 242, 242, 0.28);
+  --line-soft: rgba(255, 255, 255, 0.18);
+  --line-strong: rgba(255, 255, 255, 0.38);
+  --text-main: rgba(255, 255, 255, 0.96);
+  --text-muted: rgba(245, 248, 248, 0.7);
+  --text-faint: rgba(241, 245, 245, 0.46);
+  --accent-cyan: #50d8d0;
+  --accent-violet: #f0d2c5;
+  --accent-amber: #f5d797;
+  --radius-panel: 24px;
+  --radius-card: 16px;
+  --radius-control: 10px;
+  --shadow-panel:
+    0 24px 58px rgba(18, 25, 27, 0.28),
+    0 8px 20px rgba(18, 25, 27, 0.2);
+}
