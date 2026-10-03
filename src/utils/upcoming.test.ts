@@ -44,7 +44,9 @@ it("keeps open activities and represents milestones without a fabricated duratio
   const milestone = { ...open, startTime: "2026-09-29T10:00:00+08:00", timeInfo: { kind: "milestone" as const } };
   expect(formatCountdown(milestone, now)).toBe("今日更新");
   expect(isEndingSoon(milestone, now)).toBe(false);
-  expect(isUpcomingEvent(milestone, new Date("2026-09-30T00:00:00+08:00"))).toBe(false);
+  // Date-only milestones follow the local calendar, not a fixed UTC+8 midnight.
+  expect(isUpcomingEvent(milestone, new Date(2026, 8, 29, 23, 59, 59))).toBe(true);
+  expect(isUpcomingEvent(milestone, new Date(2026, 8, 30))).toBe(false);
   const pending = { ...open, startTime: "", timeInfo: { kind: "unscheduled" as const } };
   expect(formatCountdown(pending, now)).toBe("日期待公布");
   expect(getWeekEventSegments([pending], now, new Date("2026-10-05T12:00:00+08:00")).segments).toEqual([]);
