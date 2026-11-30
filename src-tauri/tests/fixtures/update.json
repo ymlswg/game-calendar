@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "version": "1.5.0",
+  "platform": "windows-x86_64",
+  "notes": "Test fixture",
+  "url": "https://github.com/ymlswg/game-calendar/releases/download/v1.5.0/desktop-calendar-widget.exe",
+  "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "size": 123
+}

@@ -1,15 +1,16 @@
-import { CSSProperties, PointerEvent, useRef } from "react";
+import { CSSProperties, MouseEvent } from "react";
 import { CalendarEvent } from "../../domain/event/event.types";
 import { addDays } from "../../utils/date";
 import { eventCategoryMeta, getEventAccent } from "../../utils/color";
 
 export const eventLaneTop = 29;
-export const eventLaneStep = 18;
+export const eventLaneStep = 20;
 
 interface EventBarProps {
   event: CalendarEvent;
   startDate: Date;
   spanDays: number;
+  dayFraction: number;
   left: string;
   width: string;
   lane: number;
@@ -23,6 +24,7 @@ export function EventBar({
   event,
   startDate,
   spanDays,
+  dayFraction,
   left,
   width,
   lane,
@@ -31,15 +33,10 @@ export function EventBar({
   showLabel,
   onInspectDate
 }: EventBarProps) {
-  const lastInspectedOffset = useRef(-1);
-
-  const inspectPointerDate = (pointerEvent: PointerEvent<HTMLButtonElement>) => {
+  const inspectPointerDate = (pointerEvent: MouseEvent<HTMLButtonElement>) => {
     const bounds = pointerEvent.currentTarget.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(0.999, (pointerEvent.clientX - bounds.left) / bounds.width));
-    const dayOffset = Math.floor(ratio * spanDays);
-
-    if (dayOffset === lastInspectedOffset.current) return;
-    lastInspectedOffset.current = dayOffset;
+    const ratio = Math.max(0, Math.min(1 - Number.EPSILON, (pointerEvent.clientX - bounds.left) / bounds.width));
+    const dayOffset = pointerEvent.detail === 0 ? 0 : Math.floor(dayFraction + ratio * spanDays);
     onInspectDate(addDays(startDate, dayOffset));
   };
 
@@ -53,14 +50,11 @@ export function EventBar({
         left,
         width,
         top: `${eventLaneTop + lane * eventLaneStep}px`,
-        "--event-color": getEventAccent(event)
+        "--event-color": getEventAccent(event),
+        "--label-room": `${(100 - parseFloat(left)) / Math.max(Number.EPSILON, parseFloat(width)) * 100}%`
       } as CSSProperties}
-      title={`${event.title}${event.timeInfo?.kind === "milestone" ? " · 开放日（不表示持续时间）" : event.timeInfo?.kind === "open" && !event.endTime ? " · 仅标开始日，结束日期未明确" : ""}`}
+      title={event.title}
       aria-label={`查看事项：${event.title}`}
-      onPointerLeave={() => {
-        lastInspectedOffset.current = -1;
-      }}
-      onFocus={() => onInspectDate(startDate)}
       onClick={inspectPointerDate}
     >
       {showLabel ? <span className="event-label">{event.title}{event.timeInfo?.kind === "open" && !event.endTime ? " · 开始" : ""}</span> : null}

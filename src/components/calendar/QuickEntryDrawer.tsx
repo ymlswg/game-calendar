@@ -26,7 +26,11 @@ export function QuickEntryDrawer({ onCreateEvent, onNeedManualInput }: QuickEntr
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const next = value.trim();
-    if (!next) return;
+    if (!next) {
+      setMessage("");
+      onNeedManualInput({ sourceType: "manual" });
+      return;
+    }
 
     const parsed = parseQuickInput(next);
     if (!parsed.ok) {
@@ -64,9 +68,8 @@ export function QuickEntryDrawer({ onCreateEvent, onNeedManualInput }: QuickEntr
       >
         <span className="quick-drawer-label">
           <SquarePen size={15} strokeWidth={1.8} />
-          手动输入
+          快捷添加
         </span>
-        <span className="quick-drawer-meta">快捷添加</span>
         {isOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
       </button>
 
@@ -74,22 +77,22 @@ export function QuickEntryDrawer({ onCreateEvent, onNeedManualInput }: QuickEntr
         <section className="quick-drawer-sheet" id="quick-entry-sheet" aria-hidden={!isOpen}>
           <div className="quick-entry-stream">
             <form className="quick-entry quick-entry-compose" onSubmit={submit}>
-              <span>＋</span>
               <div className="quick-compose-field">
                 <input
                   ref={inputRef}
                   value={value}
-                  placeholder="输入后回车，继续下一行"
+                  aria-label="快捷添加事项"
+                  placeholder="明天 20:00 开会 工作"
                   autoComplete="off"
                   tabIndex={isOpen ? 0 : -1}
-                  onChange={(event) => setValue(event.target.value)}
+                  onChange={(event) => { setValue(event.target.value); setMessage(""); }}
                 />
                 <button type="submit" disabled={saving} tabIndex={isOpen ? 0 : -1} aria-label="添加事项" title="添加事项">
                   <Plus size={15} strokeWidth={1.8} />
                 </button>
               </div>
             </form>
-            {message ? <p className="quick-input-message">{message}</p> : null}
+            {message ? <p className="quick-input-message" role="status">{message}</p> : null}
           </div>
         </section>
       </div>

@@ -33,9 +33,16 @@ export function parseQuickInput(input: string, now = new Date()): QuickInputPars
   const gameName = category === "game" ? gameNames.find((name) => normalized.includes(name)) : undefined;
   const partial: Partial<ParsedQuickInput> = { title, category, gameName };
 
+  if (dateRange && (!Number.isFinite(dateRange.start.getTime()) || dateRange.end && !Number.isFinite(dateRange.end.getTime()))) {
+    return { ok: false, reason: "日期无效，请重新选择", partial };
+  }
+  if (time && (time.hour > 23 || time.minute > 59)) {
+    return { ok: false, reason: "时间无效，请使用 00:00–23:59", partial };
+  }
   if (dateRange) {
     partial.startTime = toDateTime(dateRange.start, time?.hour ?? 0, time?.minute ?? 0);
     partial.allDay = !time;
+    if (dateRange.end && dateRange.end < dateRange.start) return { ok: false, reason: "结束日期不能早于开始日期", partial };
     if (dateRange.end) partial.endTime = toDateTime(dateRange.end, 23, 59, 59);
   }
 
@@ -86,8 +93,8 @@ function parseDateRange(input: string, now: Date): ParsedDateRange | undefined {
     const startYear = Number(chineseRange[1] ?? now.getFullYear());
     const endYear = Number(chineseRange[4] ?? startYear);
     return {
-      start: new Date(startYear, Number(chineseRange[2]) - 1, Number(chineseRange[3])),
-      end: new Date(endYear, Number(chineseRange[5]) - 1, Number(chineseRange[6])),
+      start: checkedDate(startYear, Number(chineseRange[2]), Number(chineseRange[3])),
+      end: checkedDate(endYear, Number(chineseRange[5]), Number(chineseRange[6])),
       matchedText: chineseRange[0]
     };
   }
@@ -109,7 +116,7 @@ function parseDateRange(input: string, now: Date): ParsedDateRange | undefined {
   const chineseDate = input.match(/(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日?/);
   if (chineseDate) {
     return {
-      start: new Date(Number(chineseDate[1] ?? now.getFullYear()), Number(chineseDate[2]) - 1, Number(chineseDate[3])),
+      start: checkedDate(Number(chineseDate[1] ?? now.getFullYear()), Number(chineseDate[2]), Number(chineseDate[3])),
       matchedText: chineseDate[0]
     };
   }
@@ -138,7 +145,12 @@ function extractTitle(input: string, dateText?: string, timeText?: string) {
 
 function parseYmd(value: string) {
   const [year, month, day] = value.split("-").map(Number);
-  return new Date(year, month - 1, day);
+  return checkedDate(year, month, day);
+}
+
+function checkedDate(year: number, month: number, day: number) {
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : new Date(NaN);
 }
 
 function toDateTime(date: Date, hour: number, minute: number, second = 0) {

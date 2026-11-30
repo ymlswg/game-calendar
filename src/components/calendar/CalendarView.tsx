@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useMemo, useRef } from "react";
-import { ChevronLeft, ChevronRight, LocateFixed } from "lucide-react";
+import { ChevronLeft, ChevronRight, LocateFixed, FolderOpen } from "lucide-react";
 import { Button } from "../common/Button";
 import { CalendarEvent } from "../../domain/event/event.types";
 import { addDays, dateKey, formatCalendarRange, parseDate } from "../../utils/date";
@@ -20,6 +20,9 @@ interface CalendarViewProps {
   onNeedManualInput(initial: Partial<CalendarEvent>): void;
   onToday(): void;
   windowControls?: ReactNode;
+  permanentNotes?: ReactNode;
+  onOpenLibrary(): void;
+  onInspectEvent(event: CalendarEvent, date: Date): void;
 }
 
 export function CalendarView({
@@ -33,7 +36,7 @@ export function CalendarView({
   onCreateEvent,
   onNeedManualInput,
   onToday,
-  windowControls
+  windowControls, permanentNotes, onOpenLibrary, onInspectEvent
 }: CalendarViewProps) {
   const jumpRef = useRef<HTMLInputElement>(null);
   const viewKey = dateKey(viewStart);
@@ -41,7 +44,7 @@ export function CalendarView({
     if (jumpRef.current && jumpRef.current.value !== viewKey) jumpRef.current.value = viewKey;
   }, [viewKey]);
   const calendarItems = useMemo(
-    () => [...events, ...stickyNotes.map(stickyNoteToCalendarEvent)],
+    () => [...events, ...stickyNotes.filter(note => !note.pinned).map(stickyNoteToCalendarEvent)],
     [events, stickyNotes]
   );
 
@@ -53,6 +56,7 @@ export function CalendarView({
           <h1 data-drag-handle>{formatCalendarRange(viewStart)}</h1>
         </div>
         <div className="calendar-actions">
+          <Button className="library-entry" onClick={onOpenLibrary}><FolderOpen size={15} />资料夹</Button>
           <input
             className="calendar-jump"
             ref={jumpRef}
@@ -85,8 +89,10 @@ export function CalendarView({
         selectedDate={selectedDate}
         events={calendarItems}
         onSelectDate={onSelectDate}
+        onInspectEvent={onInspectEvent}
       />
       <QuickEntryDrawer onCreateEvent={onCreateEvent} onNeedManualInput={onNeedManualInput} />
+      {permanentNotes}
     </section>
   );
 }

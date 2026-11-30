@@ -1,5 +1,20 @@
 import { CalendarEvent } from "./event.types";
 import { eventEnd, isUpcomingEvent } from "./event.time";
+import { dateKey } from "../../utils/date";
+
+// Match the civil dates printed on the calendar, not the date being used for
+// countdowns. Midnight is an exclusive end for timed events.
+export function occursOnDate(event: CalendarEvent, date: Date): boolean {
+  if (!event.startTime || event.timeInfo?.kind === "unscheduled") return false;
+  const day = dateKey(date);
+  const start = event.startTime.slice(0, 10);
+  if (start > day) return false;
+  if (event.timeInfo?.kind === "milestone") return start === day;
+  if (!event.endTime) return event.timeInfo?.kind === "open" || start === day;
+  const end = event.endTime.slice(0, 10);
+  return event.allDay || !event.endTime.includes("T") ? end >= day
+    : end > day || end === day && !/T00:00(?::00(?:\.0+)?)?(?:Z|[+-]\d\d:\d\d)?$/.test(event.endTime);
+}
 
 export function eventGroupKey(event: CalendarEvent) {
   return event.category === "game" ? `game:${event.gameName || ""}` : "work";

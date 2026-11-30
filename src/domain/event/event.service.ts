@@ -6,6 +6,7 @@ export function createCalendarEvent(input: ParsedQuickInput): CalendarEvent {
   return {
     id: crypto.randomUUID(),
     ...input,
+    timeInfo: input.endTime ? undefined : { kind: "milestone" },
     sourceType: "manual",
     createdAt: now,
     updatedAt: now

@@ -9,11 +9,13 @@ interface StickyNoteEditorDialogProps {
   open: boolean;
   selectedDate: Date;
   initial?: StickyNote;
+  pinned?: boolean;
   onClose(): void;
   onSave(note: StickyNote): Promise<void>;
 }
 
-export function StickyNoteEditorDialog({ open, selectedDate, initial, onClose, onSave }: StickyNoteEditorDialogProps) {
+export function StickyNoteEditorDialog({ open, selectedDate, initial, pinned = false, onClose, onSave }: StickyNoteEditorDialogProps) {
+  const isPinned = initial?.pinned ?? pinned;
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [startDate, setStartDate] = useState(dateKey(selectedDate));
@@ -30,15 +32,17 @@ export function StickyNoteEditorDialog({ open, selectedDate, initial, onClose, o
     setEndDate(initial?.endDate ?? "");
     setColorKey(initial?.colorKey ?? "cyan");
     setError("");
-  }, [initial, open, selectedDate]);
+  }, [initial, open]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!title.trim() || !startDate) {
-      setError("请填写标题和开始日期");
+    if (saving) return;
+    if (!title.trim()) { setError("请填写标题"); return; }
+    if (!isPinned && !startDate) {
+      setError("请选择开始日期");
       return;
     }
-    if (endDate && endDate < startDate) {
+    if (!isPinned && endDate && endDate < startDate) {
       setError("结束日期不能早于开始日期");
       return;
     }
@@ -49,8 +53,9 @@ export function StickyNoteEditorDialog({ open, selectedDate, initial, onClose, o
         id: initial?.id ?? crypto.randomUUID(),
         title: title.trim(),
         content: content.trim() || undefined,
-        startDate,
-        endDate: endDate || undefined,
+        pinned: isPinned,
+        startDate: isPinned ? "" : startDate,
+        endDate: isPinned ? undefined : endDate || undefined,
         linkedEventId: initial?.linkedEventId,
         colorKey,
         syncStatus: initial?.syncStatus,
@@ -67,20 +72,20 @@ export function StickyNoteEditorDialog({ open, selectedDate, initial, onClose, o
   };
 
   return (
-    <Modal open={open} title={initial ? "编辑便利贴" : "新建便利贴"} onClose={onClose}>
+    <Modal open={open} title={`${initial ? "编辑" : "新建"}${isPinned ? "提示" : "便利贴"}`} onClose={onClose}>
       <form className="editor-form" onSubmit={submit}>
         <label className="field field-wide">
           <span>标题</span>
           <input autoFocus value={title} onChange={(event) => setTitle(event.target.value)} />
         </label>
-        <label className="field">
+        {!isPinned ? <><label className="field">
           <span>开始日期</span>
           <input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} />
         </label>
         <label className="field">
           <span>结束日期</span>
           <input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} />
-        </label>
+        </label></> : null}
         <fieldset className="field field-wide color-swatches">
           <legend>颜色</legend>
           <div>
@@ -90,7 +95,8 @@ export function StickyNoteEditorDialog({ open, selectedDate, initial, onClose, o
                 key={key}
                 className={colorKey === key ? "is-active" : ""}
                 style={{ "--swatch-color": stickyNoteColors[key] } as React.CSSProperties}
-                aria-label={`选择 ${key} 颜色`}
+                aria-label={`选择${{ cyan: "青色", violet: "粉色", amber: "黄色" }[key]}`}
+                aria-pressed={colorKey === key}
                 onClick={() => setColorKey(key)}
               />
             ))}
@@ -100,12 +106,12 @@ export function StickyNoteEditorDialog({ open, selectedDate, initial, onClose, o
           <span>内容</span>
           <textarea rows={4} value={content} onChange={(event) => setContent(event.target.value)} />
         </label>
-        {error ? <p className="form-error field-wide">{error}</p> : null}
+        {error ? <p className="form-error field-wide" role="alert">{error}</p> : null}
         <footer className="editor-actions field-wide">
           <button type="button" onClick={onClose}>取消</button>
           <button type="submit" className="primary-action" disabled={saving}>
             <Save size={15} />
-            {saving ? "保存中" : "保存"}
+            {saving ? "保存中…" : "保存"}
           </button>
         </footer>
       </form>

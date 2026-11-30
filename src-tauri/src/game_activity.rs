@@ -239,7 +239,6 @@ mod tests {
     #[test]
     fn persists_seen_after_reopening_database_and_resets_on_next_day() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join(format!(".runtime/game-activity-test-{}.sqlite3", std::process::id()));
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let connection = rusqlite::Connection::open(&path).unwrap();
         connection.execute_batch("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT)").unwrap();
         assert_eq!(record_activity(&connection, "test", "2026-09-30", "test.exe", true).unwrap(), "running");

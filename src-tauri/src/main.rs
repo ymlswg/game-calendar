@@ -17,6 +17,7 @@ fn main() {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(folder) = exe.parent() {
             let data = std::env::var_os("CALENDAR_DATA_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| folder.join("data"));
+            std::env::set_var("CALENDAR_DATA_DIR", &data);
             let temp = data.join("temp");
             let _ = std::fs::create_dir_all(&temp);
             std::env::set_var("TEMP", &temp);
@@ -27,6 +28,20 @@ fn main() {
                 std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", runtime);
             }
         }
+    }
+    // An update relaunch can start just before the previous process exits.
+    // Hold a per-data-folder lock for the entire application lifetime.
+    let instance_lock = std::env::var_os("CALENDAR_DATA_DIR").and_then(|data| {
+        std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
+            .open(std::path::PathBuf::from(data).join(".instance-lock")).ok()
+    });
+    if let Some(lock) = &instance_lock {
+        let mut acquired = false;
+        for _ in 0..50 {
+            if lock.try_lock().is_ok() { acquired = true; break; }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        if !acquired { return; }
     }
     desktop_calendar_widget_lib::run();
 }

@@ -22,3 +22,4 @@ WebView2Runtime/
 *.pfx
 .DS_Store
 Thumbs.db
+.private-updater/

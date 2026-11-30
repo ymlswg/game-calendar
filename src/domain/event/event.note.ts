@@ -13,5 +13,9 @@ export function formatEventNote(event: CalendarEvent): string {
     "官网结束条件：本版本更新维护前；具体日期未明确。日历仅标开始日，不延伸未定期限。",
     "官网未给出结束日期。日历仅标开始日，不延伸未定期限。"
   ]) note = note.split(old).join(uncertainEndNote);
-  return note;
+  note = note.split("开始时间按预计维护结束时间，实际开服可能调整。").join("预计开服时间");
+  note = note.split("；官网尚未给出可确认的开始时刻，不绘制推测日期。").join("")
+    .split("官网尚未给出可确认的开始时刻，不绘制推测日期。").join("");
+  // Hide only the generated prefix; preserve stored data and user additions.
+  return note.replace(/^国服 · UTC\+8(?:；\s*)?/, "");
 }

@@ -104,6 +104,7 @@ pub fn save_window_state(window: Window, mut state: WindowState) -> Result<(), S
 pub fn set_window_locked(app: AppHandle, locked: bool) -> Result<(), String> {
     app.state::<WindowLock>().0.store(locked, std::sync::atomic::Ordering::Relaxed);
     for (label, window) in app.webview_windows() {
+        if label != "main" && label != "sidebar" { continue; }
         window.set_resizable(!locked).map_err(|e| e.to_string())?;
         let mut state = read_window_state(&app, &label)?.unwrap_or_default();
         state.locked = locked;
@@ -113,11 +114,61 @@ pub fn set_window_locked(app: AppHandle, locked: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn open_library(app: AppHandle, item_id: String) -> Result<(), String> {
+    use std::hash::{Hash, Hasher};
+    if item_id.is_empty() { return Err("请选择资料".into()); }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    item_id.hash(&mut hasher);
+    let label = format!("library-{:x}", hasher.finish());
+    if let Some(window) = app.get_webview_window(&label) {
+        window.show().map_err(|e| e.to_string())?;
+        window.unminimize().map_err(|e| e.to_string())?;
+        return window.set_focus().map_err(|e| e.to_string());
+    }
+    let data = crate::data_directory(&app).map_err(|e| e.to_string())?;
+    // Use URL query encoding for imported IDs as well as UUIDs.
+    let mut url = tauri::Url::parse("http://localhost/index.html").map_err(|e| e.to_string())?;
+    url.query_pairs_mut().append_pair("panel", "library").append_pair("item", &item_id);
+    let path = format!("index.html?{}", url.query().unwrap_or_default());
+    let window = tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App(path.into()))
+        .title("资料夹").inner_size(1100.0, 780.0).min_inner_size(600.0, 420.0)
+        .center().decorations(false).resizable(true).maximizable(true)
+        .disable_drag_drop_handler().data_directory(data.join("webview"))
+        .build().map_err(|e| e.to_string())?;
+    window.set_focus().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn request_main(app: AppHandle, request: serde_json::Value) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("main") {
         window.show().map_err(|e| e.to_string())?;
         window.set_focus().map_err(|e| e.to_string())?;
         window.emit("editor-requested", request).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+// Invoked on the UI thread by the tray. Temporary: restart returns to desktop mode.
+pub fn set_foreground(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    // Change both flags first: Windows can reorder sibling popups with the same
+    // desktop owner while clearing the second window's TOPMOST flag.
+    for label in ["main", "sidebar"] {
+        let panel = app.get_webview_window(label).ok_or("日历窗口不存在")?;
+        panel.set_always_on_top(enabled).map_err(|error| error.to_string())?;
+        if enabled {
+            panel.show().map_err(|error| error.to_string())?;
+            panel.unminimize().map_err(|error| error.to_string())?;
+        }
+    }
+    if !enabled {
+        for label in ["main", "sidebar"] {
+            let panel = app.get_webview_window(label).ok_or("日历窗口不存在")?;
+            #[cfg(windows)]
+            desktop::return_to_desktop(panel.hwnd().map_err(|error| error.to_string())?)?;
+        }
+    }
+    if enabled {
+        if let Some(main) = app.get_webview_window("main") { main.set_focus().map_err(|error| error.to_string())?; }
     }
     Ok(())
 }
@@ -234,77 +285,17 @@ fn set_native_window_shape(
     scale_factor: f64,
     rects: &[PanelRect],
 ) -> Result<(), String> {
-    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn, HGDIOBJ};
-
-    let corner_diameter = (36.0 * scale_factor).round() as i32;
-    let mut region = unsafe {
-        CreateRoundRectRgn(
-            0,
-            0,
-            size.width as i32 + 1,
-            size.height as i32 + 1,
-            corner_diameter,
-            corner_diameter,
-        )
-    };
-    if region.0.is_null() {
-        return Err("无法创建圆角窗口区域".into());
-    }
-
-    if !rects.is_empty() {
-        use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, GDI_REGION_TYPE, RGN_OR};
-        unsafe {
-            let _ = DeleteObject(HGDIOBJ(region.0));
-        }
-        region = unsafe { CreateRectRgn(0, 0, 0, 0) };
-        if region.0.is_null() {
-            return Err("无法创建面板区域".into());
-        }
-        for rect in rects {
-            let part = unsafe {
-                CreateRoundRectRgn(
-                    (rect.x * scale_factor).round() as i32,
-                    (rect.y * scale_factor).round() as i32,
-                    ((rect.x + rect.width) * scale_factor).ceil() as i32 + 1,
-                    ((rect.y + rect.height) * scale_factor).ceil() as i32 + 1,
-                    corner_diameter,
-                    corner_diameter,
-                )
-            };
-            if part.0.is_null() {
-                unsafe {
-                    let _ = DeleteObject(HGDIOBJ(region.0));
-                }
-                return Err("无法创建面板圆角".into());
-            }
-            let combined = unsafe { CombineRgn(Some(region), Some(region), Some(part), RGN_OR) };
-            unsafe {
-                let _ = DeleteObject(HGDIOBJ(part.0));
-            }
-            if combined == GDI_REGION_TYPE(0) {
-                unsafe {
-                    let _ = DeleteObject(HGDIOBJ(region.0));
-                }
-                return Err("无法合并面板区域".into());
-            }
-        }
-    }
-
-    let applied = unsafe { SetWindowRgn(hwnd, Some(region), true) };
-    if applied == 0 {
-        unsafe {
-            let _ = DeleteObject(HGDIOBJ(region.0));
-        }
-        return Err("无法应用圆角窗口区域".into());
-    }
-    glass::update(hwnd, size, scale_factor, rects).map_err(|error| error.to_string())?;
-    Ok(())
+    // Let Composition/WebView alpha coverage draw the edge. GDI window regions
+    // quantize it to hard integer pixels and cut off the anti-aliased fringe.
+    glass::update(hwnd, size, scale_factor, rects).map_err(|error| error.to_string())
 }
 
 #[cfg(windows)]
 fn install_frameless_handler(hwnd: windows::Win32::Foundation::HWND) -> Result<(), String> {
     use windows::Win32::UI::{Shell::SetWindowSubclass, WindowsAndMessaging::*};
     unsafe {
+        // Clear the hard region once; Composition draws the smooth edge.
+        let _ = windows::Win32::Graphics::Gdi::SetWindowRgn(hwnd, None, true);
         if !SetWindowSubclass(hwnd, Some(frameless_proc), 0xCA1, 0).as_bool() {
             return Err("无法安装窗口边框处理器".into());
         }

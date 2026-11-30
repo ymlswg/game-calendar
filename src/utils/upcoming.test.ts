@@ -41,10 +41,9 @@ it("keeps open activities and represents milestones without a fabricated duratio
   const open = { ...event, endTime: undefined, timeInfo: { kind: "open" as const, endCondition: "version_end" } };
   expect(isUpcomingEvent(open, now)).toBe(true);
   expect(formatCountdown(open, now)).toBe("至本版本结束");
-  const milestone = { ...open, startTime: "2026-09-29T10:00:00+08:00", timeInfo: { kind: "milestone" as const } };
+  const milestone = { ...open, sourceType: "game_source" as const, startTime: "2026-09-29T10:00:00+08:00", timeInfo: { kind: "milestone" as const } };
   expect(formatCountdown(milestone, now)).toBe("今日更新");
   expect(isEndingSoon(milestone, now)).toBe(false);
-  // Date-only milestones follow the local calendar, not a fixed UTC+8 midnight.
   expect(isUpcomingEvent(milestone, new Date(2026, 8, 29, 23, 59, 59))).toBe(true);
   expect(isUpcomingEvent(milestone, new Date(2026, 8, 30))).toBe(false);
   const pending = { ...open, startTime: "", timeInfo: { kind: "unscheduled" as const } };
@@ -61,7 +60,8 @@ it("clips an ongoing bar at today and labels each following row", () => {
   const first = getWeekEventSegments([long], weeks[0][0], weeks[0][6]).segments[0];
   const second = getWeekEventSegments([long], weeks[1][0], weeks[1][6]).segments[0];
   expect(first).toMatchObject({ startOffset: 0, spanDays: 7, continuesBefore: true, continuesAfter: true });
-  expect(second).toMatchObject({ startOffset: 0, spanDays: 7, continuesBefore: true });
+  expect(second).toMatchObject({ startOffset: 0, continuesBefore: true, continuesAfter: false });
+  expect(second.spanDays).toBeCloseTo(6 + 14 / 24);
 });
 
 it("keeps the sidebar game/time order on every week instead of repacking by start date", () => {
@@ -94,6 +94,8 @@ it("draws 影拓丰碑 only on its opening day even when old data has an end dat
 });
 
 it("counts down to start or end and hides expired, not today's all-day events", () => {
+  expect(formatCountdown(event, new Date("2026-09-25T04:00:00+08:00"))).toBe("剩余10小时");
+  expect(formatCountdown(event, new Date("2026-09-24T14:00:00+08:00"))).toBe("剩余1天");
   expect(formatCountdown(event, new Date("2026-09-22T12:00:00+08:00"))).toBe("剩余3天2小时");
   expect(formatCountdown(event, new Date("2026-09-19T10:00:00+08:00"))).toBe("距开始1天2小时");
   expect(formatCountdown(event, new Date("2026-09-25T13:30:00+08:00"))).toBe("剩余不足1小时");
@@ -108,6 +110,6 @@ it("shows the inferred supply deadline, finite bars, and no activity after that 
   expect(isEndingSoon(inferred, new Date("2026-10-14T12:00:00+08:00"))).toBe(true);
   expect(isUpcomingEvent(inferred, new Date(inferred.endTime!))).toBe(false);
   const weeks = getUpcomingWeeks(new Date(2026, 8, 29));
-  expect(getWeekEventSegments([inferred], weeks[2][0], weeks[2][6]).segments[0]).toMatchObject({ spanDays: 3, continuesAfter: false });
+  expect(getWeekEventSegments([inferred], weeks[2][0], weeks[2][6]).segments[0].spanDays).toBeCloseTo(2 + 4 / 24);
   expect(getWeekEventSegments([inferred], weeks[3][0], weeks[3][6]).segments).toEqual([]);
 });

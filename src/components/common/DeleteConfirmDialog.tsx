@@ -4,7 +4,7 @@ import { Modal } from "./Modal";
 
 interface DeleteConfirmDialogProps {
   title: string;
-  kind: "event" | "note";
+  kind: "event" | "note" | "pinned";
   official?: boolean;
   onClose(): void;
   onConfirm(): Promise<void>;
@@ -26,17 +26,17 @@ export function DeleteConfirmDialog({ title, kind, official, onClose, onConfirm 
   };
 
   return (
-    <Modal open title={kind === "event" ? "删除事项" : "删除便利贴"} className="delete-confirm-sheet" onClose={close}>
+    <Modal open title={`删除${{ event: "事项", note: "便利贴", pinned: "提示" }[kind]}`} className="delete-confirm-sheet" onClose={close}>
       <div className="delete-confirm-content" aria-busy={saving}>
         <div className="delete-confirm-heading">
           <span className="delete-confirm-icon" aria-hidden="true"><Trash2 size={20} strokeWidth={1.6} /></span>
-          <div><p>从日历中移除</p><strong>{title}</strong></div>
+          <strong>{title}</strong>
         </div>
-        <p className="delete-confirm-copy">删除后将不再显示，数据仍以删除标记保留在备份中。{official ? "后续官网同步不会重新添加。" : ""}</p>
+        {official ? <p className="delete-confirm-copy">删除后不再同步此活动</p> : null}
         {error ? <p className="form-error" role="alert">删除失败：{error}</p> : null}
         <footer className="editor-actions">
           <button type="button" data-initial-focus disabled={saving} onClick={close}>取消</button>
-          <button type="button" className="danger-action" disabled={saving} onClick={confirm}><Trash2 size={14} />{saving ? "删除中…" : "确认删除"}</button>
+          <button type="button" className="danger-action" disabled={saving} onClick={confirm}><Trash2 size={14} />{saving ? "删除中…" : "删除"}</button>
         </footer>
       </div>
     </Modal>

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { currentMonitor, getCurrentWindow, PhysicalSize } from "@tauri-apps/api/window";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 
 export interface StoredWindowState {
@@ -29,6 +29,20 @@ export async function setNativeWindowLocked(locked: boolean) {
 export async function setNativePanelRegions(rects: { x: number; y: number; width: number; height: number }[]) {
   if (!isTauriRuntime()) return;
   await invoke("set_panel_regions", { rects });
+}
+
+// Grow downward for newly added hints, without moving the user's window or
+// crossing the taskbar. Deleting a hint does not undo a manually chosen size.
+export async function growNativeCalendar(logicalDelta: number) {
+  if (!isTauriRuntime() || !Number.isFinite(logicalDelta) || logicalDelta <= 0) return;
+  const appWindow = getCurrentWindow();
+  if (appWindow.label !== "main") return;
+  const [size, position, scale, monitor] = await Promise.all([
+    appWindow.outerSize(), appWindow.outerPosition(), appWindow.scaleFactor(), currentMonitor()
+  ]);
+  const available = monitor ? monitor.workArea.position.y + monitor.workArea.size.height - position.y - 8 * scale : 1600 * scale;
+  const height = Math.max(size.height, Math.min(Math.round(size.height + logicalDelta * scale), Math.floor(available), 1600 * scale));
+  if (height > size.height) await appWindow.setSize(new PhysicalSize(size.width, height));
 }
 
 export async function saveNativeWindowState(locked: boolean) {

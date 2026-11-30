@@ -10,12 +10,12 @@ const categories: CalendarEventCategory[] = ["work", "game"];
 
 export function FilterPanel({ filters, onToggleFilter }: FilterPanelProps) {
   return (
-    <section className="sidebar-section filter-panel">
-      <div className="legend-label">显示</div>
+    <section className="sidebar-section filter-panel" aria-label="显示类别">
       <div className="filter-list">
         {categories.map((category) => (
           <button
             key={category}
+            aria-pressed={filters[category]}
             className={`filter-toggle ${filters[category] ? "is-on" : ""} ${eventCategoryMeta[category].className}`}
             onClick={() => onToggleFilter(category)}
           >

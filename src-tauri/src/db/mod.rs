@@ -9,6 +9,7 @@ use std::{
 use tauri::{AppHandle, Manager, State};
 
 pub struct Database(Mutex<Connection>);
+pub mod library;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +38,8 @@ pub struct StickyNoteRecord {
     pub id: String,
     pub title: String,
     pub content: Option<String>,
+    #[serde(default)]
+    pub pinned: bool,
     pub start_date: String,
     pub end_date: Option<String>,
     pub linked_event_id: Option<String>,
@@ -55,9 +58,17 @@ struct BackupPayload {
     events: Vec<CalendarEventRecord>,
     sticky_notes: Vec<StickyNoteRecord>,
     settings: HashMap<String, String>,
+    #[serde(default)]
+    library_items: Vec<library::LibraryItem>,
 }
 
 impl Database {
+    pub fn snapshot(&self, path: &std::path::Path) -> Result<(), String> {
+        self.connection()?.execute("VACUUM INTO ?1", [path.to_string_lossy().as_ref()])
+            .map_err(|error| format!("无法备份数据：{error}"))?;
+        Ok(())
+    }
+
     pub fn initialize(app: &AppHandle) -> Result<Self, Box<dyn std::error::Error>> {
         let dir = crate::data_directory(app)?;
         fs::create_dir_all(&dir)?;
@@ -106,6 +117,8 @@ impl Database {
             CREATE INDEX IF NOT EXISTS sticky_notes_date_index
                 ON sticky_notes(start_date, end_date, deleted_at);
 
+            CREATE TABLE IF NOT EXISTS library_items (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL,
@@ -115,6 +128,7 @@ impl Database {
         )?;
 
         migrate_event_time_info(&connection)?;
+        migrate_pinned_notes(&connection)?;
         Ok(Self(Mutex::new(connection)))
     }
 
@@ -129,6 +143,12 @@ fn migrate_event_time_info(connection: &Connection) -> rusqlite::Result<()> {
         [], |row| row.get(0),
     )?;
     if !exists { connection.execute("ALTER TABLE events ADD COLUMN time_info TEXT", [])?; }
+    Ok(())
+}
+
+fn migrate_pinned_notes(connection: &Connection) -> rusqlite::Result<()> {
+    let exists: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('sticky_notes') WHERE name='pinned')", [], |row| row.get(0))?;
+    if !exists { connection.execute("ALTER TABLE sticky_notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0", [])?; }
     Ok(())
 }
 
@@ -230,6 +250,7 @@ pub fn export_backup(app: AppHandle, database: State<'_, Database>) -> Result<St
         events: query_events(&connection, true)?,
         sticky_notes: query_sticky_notes(&connection, true)?,
         settings: query_settings(&connection)?,
+        library_items: library::query(&connection, true)?,
     };
     let json = serde_json::to_string_pretty(&payload).map_err(|error| error.to_string())?;
     let directory = app
@@ -255,11 +276,14 @@ pub fn import_backup_json(database: State<'_, Database>, json: String) -> Result
     for note in &payload.sticky_notes {
         validate_sticky_note(note)?;
     }
+    for item in &payload.library_items { library::validate(item)?; }
 
     let mut connection = database.connection()?;
     let transaction = connection
         .transaction()
         .map_err(|error| error.to_string())?;
+    transaction.execute("DELETE FROM library_items", []).map_err(|e| e.to_string())?;
+    for item in &payload.library_items { library::write(&transaction, item)?; }
     transaction
         .execute("DELETE FROM sticky_notes", [])
         .map_err(|error| error.to_string())?;
@@ -300,7 +324,7 @@ fn validate_event(event: &CalendarEventRecord) -> Result<(), String> {
 }
 
 fn validate_sticky_note(note: &StickyNoteRecord) -> Result<(), String> {
-    if note.title.trim().is_empty() || note.start_date.trim().is_empty() {
+    if note.title.trim().is_empty() || (!note.pinned && note.start_date.trim().is_empty()) {
         return Err("便利贴必须包含标题和开始日期".to_string());
     }
     Ok(())
@@ -356,11 +380,12 @@ fn write_sticky_note(connection: &Connection, note: &StickyNoteRecord) -> Result
         .execute(
             r#"INSERT INTO sticky_notes (
                 id, title, content, start_date, end_date, linked_event_id, color_key,
-                sync_status, created_at, updated_at, deleted_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                sync_status, created_at, updated_at, deleted_at, pinned
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
             ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title,
                 content = excluded.content,
+                pinned = excluded.pinned,
                 start_date = excluded.start_date,
                 end_date = excluded.end_date,
                 linked_event_id = excluded.linked_event_id,
@@ -380,6 +405,7 @@ fn write_sticky_note(connection: &Connection, note: &StickyNoteRecord) -> Result
                 note.created_at,
                 note.updated_at,
                 note.deleted_at,
+                note.pinned,
             ],
         )
         .map_err(|error| error.to_string())?;
@@ -441,7 +467,7 @@ fn query_sticky_notes(
     };
     let sql = format!(
         "SELECT id, title, content, start_date, end_date, linked_event_id, color_key,
-         sync_status, created_at, updated_at, deleted_at
+         sync_status, created_at, updated_at, deleted_at, pinned
          FROM sticky_notes {where_clause} ORDER BY start_date, created_at"
     );
     let mut statement = connection
@@ -461,6 +487,7 @@ fn query_sticky_notes(
                 created_at: row.get(8)?,
                 updated_at: row.get(9)?,
                 deleted_at: row.get(10)?,
+                pinned: row.get(11)?,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -492,6 +519,46 @@ fn unix_timestamp_string() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_notes_migrate_and_preserve_legacy_backups() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch("CREATE TABLE sticky_notes (
+            id TEXT PRIMARY KEY, title TEXT NOT NULL, content TEXT, start_date TEXT NOT NULL,
+            end_date TEXT, linked_event_id TEXT, color_key TEXT NOT NULL, sync_status TEXT,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
+        );").unwrap();
+        let legacy = serde_json::json!({"id":"note", "title":"长期内容", "startDate":"2026-10-23", "colorKey":"cyan", "createdAt":"now", "updatedAt":"now"});
+        let mut note: StickyNoteRecord = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(!note.pinned);
+        migrate_pinned_notes(&connection).unwrap();
+        migrate_pinned_notes(&connection).unwrap();
+        write_sticky_note(&connection, &note).unwrap();
+        assert!(!query_sticky_notes(&connection, false).unwrap()[0].pinned);
+        note.pinned = true;
+        note.start_date.clear();
+        assert!(validate_sticky_note(&note).is_ok());
+        write_sticky_note(&connection, &note).unwrap();
+        let saved = query_sticky_notes(&connection, false).unwrap();
+        assert!(saved[0].pinned);
+        assert_eq!(saved[0].start_date, "");
+        let backup: BackupPayload = serde_json::from_value(serde_json::json!({
+            "version":1, "exportedAt":"now", "events":[], "stickyNotes":[legacy], "settings":{}
+        })).unwrap();
+        assert!(backup.library_items.is_empty());
+        assert!(!backup.sticky_notes[0].pinned);
+        let mut backup = backup;
+        backup.sticky_notes = saved;
+        backup.library_items.push(library::LibraryItem {
+            id: "picture".into(), title: "攻略图".into(), content: "- [x] 清单".into(),
+            game_name: "终末地".into(), created_at: "now".into(), updated_at: "now".into(), deleted_at: None,
+            images: vec![library::LibraryImage { name: "图.png".into(), data_url: "data:image/png;base64,iVBORw0KGgo=".into() }],
+        });
+        let round_trip: BackupPayload = serde_json::from_str(&serde_json::to_string(&backup).unwrap()).unwrap();
+        assert!(round_trip.sticky_notes[0].pinned);
+        assert_eq!(round_trip.library_items[0].content, "- [x] 清单");
+        assert_eq!(round_trip.library_items[0].images[0].data_url, backup.library_items[0].images[0].data_url);
+    }
 
     #[test]
     fn creates_schema_and_round_trips_event() {

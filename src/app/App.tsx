@@ -7,6 +7,8 @@ import { EventEditorDialog } from "../components/calendar/EventEditorDialog";
 import { Sidebar } from "../components/sidebar/Sidebar";
 import { SettingsDialog } from "../components/sidebar/SettingsDialog";
 import { StickyNoteEditorDialog } from "../components/sidebar/StickyNoteEditorDialog";
+import { StickyNoteList } from "../components/sidebar/StickyNoteList";
+import { LibraryDialog } from "../components/sidebar/LibraryDialog";
 import { WindowControls } from "../components/window/WindowControls";
 import { DeleteConfirmDialog } from "../components/common/DeleteConfirmDialog";
 import { eventRepository } from "../domain/event/event.repository";
@@ -16,7 +18,7 @@ import { WidgetSettings } from "../domain/settings/settings.types";
 import { stickyNoteRepository } from "../domain/stickyNote/stickyNote.repository";
 import { StickyNote } from "../domain/stickyNote/stickyNote.types";
 import { exportJsonBackup, importJsonBackup } from "../tauri/dataClient";
-import { getAutostartEnabled, toggleAutostart, setNativePanelRegions } from "../tauri/windowClient";
+import { getAutostartEnabled, toggleAutostart, setNativePanelRegions, growNativeCalendar } from "../tauri/windowClient";
 import { addDays, dateKey, startOfDay } from "../utils/date";
 import { getActiveEvents } from "../domain/event/event.order";
 import { SyncReport, syncOfficialGames } from "../domain/gameSource/officialSync";
@@ -37,6 +39,11 @@ export function App() {
   const [now, setNow] = useState(() => new Date());
   const today = startOfDay(now);
   const [selectedDate, setSelectedDate] = useState(today);
+  const [highlight, setHighlight] = useState<{ id: string; nonce: number }>();
+  const selectionRef = useRef({ date: dateKey(selectedDate), highlight });
+  selectionRef.current = { date: dateKey(selectedDate), highlight };
+  const selectDate = (date: Date) => { setSelectedDate(date); setHighlight(undefined); };
+  const inspectEvent = (event: CalendarEvent, date: Date) => { setSelectedDate(date); setHighlight({ id: event.id, nonce: Date.now() }); };
   // null follows the real day at midnight; browsing a future page stays put.
   const [calendarStart, setCalendarStart] = useState<Date | null>(null);
   const viewStart = calendarStart && calendarStart > today ? calendarStart : today;
@@ -44,19 +51,26 @@ export function App() {
     if (!Number.isFinite(date.getTime())) return;
     const next = new Date(Math.min(startOfDay(date).getTime(), new Date(9999, 10, 20).getTime()));
     setCalendarStart(next > today ? next : null);
-    setSelectedDate(next > today ? next : today);
+    selectDate(next > today ? next : today);
   };
   const revealDate = (date: Date) => {
-    setSelectedDate(date);
+    selectDate(date);
     if (date < viewStart || date >= addDays(viewStart, 42)) setCalendarStart(date > today ? date : null);
   };
   const [settings, setSettings] = useState<WidgetSettings>(defaultWidgetSettings);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [stickyNotes, setStickyNotes] = useState<StickyNote[]>([]);
   const [eventEditor, setEventEditor] = useState<EditorState<Partial<CalendarEvent>>>({ open: false });
-  const [noteEditor, setNoteEditor] = useState<EditorState<StickyNote>>({ open: false });
+  const [noteEditor, setNoteEditor] = useState<EditorState<StickyNote> & { pinned?: boolean }>({ open: false });
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string; kind: "event" | "note"; official?: boolean } | null>(null);
+  const [focusGameId, setFocusGameId] = useState<string>();
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryEdit, setLibraryEdit] = useState<{ id: string; nonce: number }>();
+  const configureGame = (id: string) => {
+    if (native && isSidebar) { void requestMain({ type: "configure-game", id }); return; }
+    setFocusGameId(id); setSettingsOpen(true);
+  };
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string; kind: "event" | "note" | "pinned"; official?: boolean } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -179,7 +193,7 @@ export function App() {
         if (!calendar && !sidebar) return;
         if (calendar) panel.style.setProperty("--calendar-height", `${calendar.getBoundingClientRect().height}px`);
         try {
-          await setNativePanelRegions(eventEditor.open || noteEditor.open || settingsOpen || pendingDelete ? [] : [calendar, sidebar].filter((element): element is HTMLElement => !!element).map((element) => {
+          await setNativePanelRegions(eventEditor.open || noteEditor.open || settingsOpen || libraryOpen || pendingDelete ? [] : [calendar, sidebar].filter((element): element is HTMLElement => !!element).map((element) => {
             const rect = element.getBoundingClientRect();
             return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
           }));
@@ -194,7 +208,24 @@ export function App() {
       window.cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [loading, eventEditor.open, noteEditor.open, settingsOpen, pendingDelete]);
+  }, [loading, eventEditor.open, noteEditor.open, settingsOpen, libraryOpen, pendingDelete]);
+
+  useEffect(() => {
+    if (!native || isSidebar || loading) return;
+    const hints = panelRef.current?.querySelector<HTMLElement>(".pinned-notes");
+    if (!hints) return;
+    let height = hints.getBoundingClientRect().height;
+    let cancelled = false;
+    let pending = Promise.resolve();
+    const observer = new ResizeObserver(() => {
+      const next = hints.getBoundingClientRect().height;
+      const delta = next - height;
+      height = next;
+      if (delta > 0) pending = pending.then(() => cancelled ? undefined : growNativeCalendar(delta)).catch(console.error);
+    });
+    observer.observe(hints);
+    return () => { cancelled = true; observer.disconnect(); };
+  }, [native, isSidebar, loading]);
 
   const visibleEvents = useMemo(
     () => getActiveEvents(events.filter((event) => settings.filters[event.category]), settings.gamePresets.map((game) => game.name), now),
@@ -206,15 +237,16 @@ export function App() {
       ...settings,
       filters: { ...settings.filters, [category]: !settings.filters[category] }
     };
-    setSettings(next);
-    await saveSettings(next);
+    try {
+      await saveSettings(next);
+      setSettings(next);
+    } catch (cause) { setNotice(`筛选保存失败：${String(cause)}`); }
   };
 
   const saveEvent = async (event: CalendarEvent) => {
     await eventRepository.upsert(event);
     await refreshContent();
     revealDate(new Date(`${event.startTime.slice(0, 10)}T00:00:00`));
-    setNotice("事项已保存");
   };
 
   const deleteEvent = (id: string) => {
@@ -226,30 +258,29 @@ export function App() {
   const saveStickyNote = async (note: StickyNote) => {
     await stickyNoteRepository.upsert(note);
     await refreshContent();
-    revealDate(new Date(`${note.startDate}T00:00:00`));
-    setNotice("便利贴已保存");
+    if (!note.pinned) revealDate(new Date(`${note.startDate}T00:00:00`));
   };
 
   const deleteStickyNote = (id: string) => {
     if (isSidebar && native) { void requestMain({ type: "delete-note", id }); return; }
     const note = stickyNotes.find((item) => item.id === id);
-    if (note) setPendingDelete({ id, title: note.title, kind: "note" });
+    if (note) setPendingDelete({ id, title: note.title, kind: note.pinned ? "pinned" : "note" });
   };
 
-  const handleToggleAutostart = useCallback(async () => {
+  const handleToggleAutostart = useCallback(async (feedback = true) => {
     try {
       const autostart = await toggleAutostart();
       const current = await loadSettings();
       const next = { ...current, autostart };
       setSettings(next);
       await saveSettings(next);
-      setNotice(autostart ? "已开启开机自启动" : "已关闭开机自启动");
+      if (feedback) setNotice(autostart ? "已开启开机启动" : "已关闭开机启动");
     } catch (autostartError) {
       setError(autostartError instanceof Error ? autostartError.message : String(autostartError));
     }
   }, []);
 
-  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const openSettings = useCallback(() => { setFocusGameId(undefined); setSettingsOpen(true); }, []);
 
   useEffect(() => {
     if (!native) return;
@@ -257,12 +288,20 @@ export function App() {
     const cleanups: (() => void)[] = [];
     const keep = (cleanup: () => void) => disposed ? cleanup() : cleanups.push(cleanup);
     void listen("calendar-data-changed", () => { void refreshContent(); void loadSettings().then(setSettings); }).then(keep);
-    void listen<string>("calendar-selection", event => { if (isSidebar) setSelectedDate(new Date(`${event.payload}T00:00:00`)); }).then(keep);
+    void listen<string>("window-action-error", event => setNotice(event.payload)).then(keep);
+    if (isSidebar) {
+      void listen<{ date: string; highlight?: { id: string; nonce: number } }>("calendar-selection", ({ payload }) => {
+        setSelectedDate(new Date(`${payload.date}T00:00:00`)); setHighlight(payload.highlight);
+      }).then(cleanup => { keep(cleanup); if (!disposed) void emit("calendar-selection-request"); });
+    } else {
+      void listen("calendar-selection-request", () => { void emit("calendar-selection", selectionRef.current); })
+        .then(cleanup => { keep(cleanup); if (!disposed) void emit("calendar-selection", selectionRef.current); });
+    }
     return () => { disposed = true; cleanups.forEach(cleanup => cleanup()); };
   }, [native, isSidebar, refreshContent]);
   useEffect(() => {
-    if (native && !isSidebar) void emit("calendar-selection", dateKey(selectedDate));
-  }, [native, isSidebar, selectedDate]);
+    if (native && !isSidebar) void emit("calendar-selection", { date: dateKey(selectedDate), highlight });
+  }, [native, isSidebar, selectedDate, highlight]);
   useEffect(() => {
     if (!native || isSidebar) return;
     let disposed = false;
@@ -270,7 +309,9 @@ export function App() {
     void listen<{ type: string; id?: string; event?: Partial<CalendarEvent>; note?: StickyNote; date?: string }>("editor-requested", ({ payload: request }) => {
       if (request.date) setSelectedDate(new Date(`${request.date}T00:00:00`));
       if (request.type === "event") setEventEditor({ open: true, initial: request.event });
+      if (request.type === "configure-game" && request.id) configureGame(request.id);
       if (request.type === "note") setNoteEditor({ open: true, initial: request.note });
+      if (request.type === "library-edit" && request.id) { setLibraryEdit({ id: request.id, nonce: Date.now() }); setLibraryOpen(true); }
       if (request.type === "delete-event" && request.id) deleteEvent(request.id);
       if (request.type === "delete-note" && request.id) deleteStickyNote(request.id);
     }).then(cleanup => { if (disposed) cleanup(); else unlisten = cleanup; });
@@ -292,12 +333,15 @@ export function App() {
           selectedDate={selectedDate}
           events={visibleEvents}
           stickyNotes={stickyNotes}
-          onSelectDate={setSelectedDate}
+          onSelectDate={selectDate}
+          onInspectEvent={inspectEvent}
+          onOpenLibrary={() => { setLibraryEdit(undefined); setLibraryOpen(true); }}
+          permanentNotes={<StickyNoteList pinned notes={stickyNotes} selectedDate={selectedDate} onAdd={() => setNoteEditor({ open: true, pinned: true })} onEdit={note => setNoteEditor({ open: true, initial: note })} onDelete={deleteStickyNote} />}
           onCreateEvent={saveEvent}
           onNeedManualInput={(initial) => setEventEditor({ open: true, initial })}
           onToday={() => {
             setCalendarStart(null);
-            setSelectedDate(today);
+            selectDate(today);
           }}
         /> : <WindowControls controls={false} onOpenSettings={openSettings} onToggleAutostart={handleToggleAutostart} />}
 
@@ -308,6 +352,8 @@ export function App() {
           gameActivities={gameActivities}
           launching={launching}
           onLaunch={launchTarget}
+          onConfigure={configureGame}
+          highlight={highlight}
           today={today}
           selectedDate={selectedDate}
           filters={settings.filters as Filters}
@@ -331,7 +377,7 @@ export function App() {
         onConfirm={async () => {
           await (pendingDelete.kind === "event" ? eventRepository : stickyNoteRepository).remove(pendingDelete.id);
           await refreshContent();
-          setNotice(pendingDelete.kind === "event" ? "事项已删除" : "便利贴已删除");
+          setNotice(`${{ event: "事项", note: "便利贴", pinned: "提示" }[pendingDelete.kind]}已删除`);
         }}
       /> : null}
       <EventEditorDialog
@@ -340,16 +386,24 @@ export function App() {
         initial={eventEditor.initial}
         gamePresets={settings.gamePresets}
         onClose={() => setEventEditor({ open: false })}
+        onRemoveGamePreset={async (id) => {
+          const current = await loadSettings();
+          const next = { ...current, gamePresets: current.gamePresets.filter(game => game.id !== id) };
+          await saveSettings(next);
+          setSettings(next);
+        }}
         onSave={saveEvent}
       />
       <StickyNoteEditorDialog
         open={noteEditor.open}
         selectedDate={selectedDate}
         initial={noteEditor.initial}
+        pinned={noteEditor.pinned}
         onClose={() => setNoteEditor({ open: false })}
         onSave={saveStickyNote}
       />
       <SettingsDialog
+        focusGameId={focusGameId}
         open={settingsOpen}
         settings={settings}
         syncing={syncing}
@@ -357,13 +411,17 @@ export function App() {
         onSync={runSync}
         onSaveSettings={async (next) => { await saveSettings(next); setSettings(next); }}
         onClose={() => setSettingsOpen(false)}
-        onToggleAutostart={handleToggleAutostart}
+        onToggleAutostart={() => handleToggleAutostart(false)}
         onExport={exportJsonBackup}
         onImport={async (json) => {
           await importJsonBackup(json);
           await loadApplication();
+          setNotice("备份已导入");
         }}
       />
+      <LibraryDialog key={libraryEdit?.nonce ?? "list"} open={libraryOpen} games={settings.gamePresets} editId={libraryEdit?.id}
+        onOpenItem={native ? id => invoke("open_library", { itemId: id }) : undefined}
+        onClose={() => { setLibraryOpen(false); setLibraryEdit(undefined); }} />
     </main>
   );
 }

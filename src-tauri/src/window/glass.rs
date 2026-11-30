@@ -74,10 +74,10 @@ pub fn update(
         let children = glass.root.Children()?;
         children.RemoveAll()?;
         let modal = [super::PanelRect {
-            x: 0.0,
-            y: 0.0,
-            width: size.width as f64 / scale,
-            height: size.height as f64 / scale,
+            x: 6.0,
+            y: 6.0,
+            width: (size.width as f64 / scale - 12.0).max(1.0),
+            height: (size.height as f64 / scale - 12.0).max(1.0),
         }];
         for rect in if rects.is_empty() { &modal } else { rects } {
             let dimensions = Vector2 {
@@ -87,8 +87,8 @@ pub fn update(
             let geometry = glass.compositor.CreateRoundedRectangleGeometry()?;
             geometry.SetSize(dimensions)?;
             geometry.SetCornerRadius(Vector2 {
-                X: (18.0 * scale) as f32,
-                Y: (18.0 * scale) as f32,
+                X: (22.0 * scale) as f32,
+                Y: (22.0 * scale) as f32,
             })?;
             let clip = glass
                 .compositor

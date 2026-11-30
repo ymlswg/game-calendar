@@ -14,6 +14,8 @@ interface SidebarProps {
   gameActivities: GameActivities;
   launching: string;
   onLaunch(id: string, target: "game" | "assistant"): void;
+  onConfigure(id: string): void;
+  highlight?: { id: string; nonce: number };
   today: Date;
   selectedDate: Date;
   filters: Record<CalendarEventCategory, boolean>;
@@ -31,7 +33,7 @@ interface SidebarProps {
 export function Sidebar({
   now,
   gameOrder,
-  gamePresets, gameActivities, launching, onLaunch,
+  gamePresets, gameActivities, launching, onLaunch, onConfigure, highlight,
   today,
   selectedDate,
   filters,
@@ -49,11 +51,11 @@ export function Sidebar({
     <aside className="sidebar" tabIndex={0} aria-label="事项与便利贴">
       <div className="sidebar-scroll">
         <section className="sidebar-section selected-date-card" data-drag-handle>
-          <span data-drag-handle>事项总览 · {formatWeekday(today)}</span>
-          <strong data-drag-handle>{formatDateLabel(today)}</strong>
+          <span data-drag-handle>{formatWeekday(selectedDate)}</span>
+          <strong data-drag-handle>{formatDateLabel(selectedDate)}</strong>
         </section>
         <FilterPanel filters={filters} onToggleFilter={onToggleFilter} />
-        <EventList now={now} events={events} gameOrder={gameOrder} gamePresets={gamePresets} gameActivities={gameActivities} launching={launching} onLaunch={onLaunch} onAdd={onAddEvent} onEdit={onEditEvent} onDelete={onDeleteEvent} />
+        <EventList now={now} selectedDate={selectedDate} showGames={filters.game} highlight={highlight} events={events} gameOrder={gameOrder} gamePresets={gamePresets} gameActivities={gameActivities} launching={launching} onLaunch={onLaunch} onConfigure={onConfigure} onAdd={onAddEvent} onEdit={onEditEvent} onDelete={onDeleteEvent} />
         <StickyNoteList notes={stickyNotes} selectedDate={selectedDate} onAdd={onAddStickyNote} onEdit={onEditStickyNote} onDelete={onDeleteStickyNote} />
       </div>
     </aside>

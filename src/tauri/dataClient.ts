@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { CalendarEvent } from "../domain/event/event.types";
 import { StickyNote } from "../domain/stickyNote/stickyNote.types";
+import { LibraryItem, libraryKey, validateLibraryItem } from "../domain/library/library";
 
 const browserKeys = {
   events: "desktop-calendar-widget:events",
@@ -15,6 +16,7 @@ interface BackupPayload {
   events: CalendarEvent[];
   stickyNotes: StickyNote[];
   settings: Record<string, string>;
+  libraryItems?: LibraryItem[];
 }
 
 function isTauriRuntime() {
@@ -107,7 +109,8 @@ export async function exportJsonBackup() {
     exportedAt: new Date().toISOString(),
     events: readBrowserValue(browserKeys.events, []),
     stickyNotes: readBrowserValue(browserKeys.notes, []),
-    settings: readBrowserValue(browserKeys.settings, {})
+    settings: readBrowserValue(browserKeys.settings, {}),
+    libraryItems: readBrowserValue(libraryKey, [])
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -125,7 +128,20 @@ export async function importJsonBackup(json: string) {
   if (payload.version !== 1 || !Array.isArray(payload.events) || !Array.isArray(payload.stickyNotes)) {
     throw new Error("备份文件格式无效");
   }
+  if (payload.libraryItems && !Array.isArray(payload.libraryItems)) throw new Error("资料备份格式无效");
+  (payload.libraryItems || []).forEach(validateLibraryItem);
+  // Write the potentially large image data first; quota failures must not erase
+  // existing events/settings before we know that the attachment data fits.
+  const keys = [libraryKey, browserKeys.events, browserKeys.notes, browserKeys.settings];
+  const previous = keys.map(key => localStorage.getItem(key));
+  try {
+  localStorage.setItem(libraryKey, JSON.stringify(payload.libraryItems || []));
   localStorage.setItem(browserKeys.events, JSON.stringify(payload.events));
   localStorage.setItem(browserKeys.notes, JSON.stringify(payload.stickyNotes));
   localStorage.setItem(browserKeys.settings, JSON.stringify(payload.settings ?? {}));
+  } catch (cause) {
+    keys.forEach(key => localStorage.removeItem(key));
+    keys.forEach((key, index) => { if (previous[index] !== null) localStorage.setItem(key, previous[index]!); });
+    throw cause;
+  }
 }

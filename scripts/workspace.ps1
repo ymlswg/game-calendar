@@ -11,6 +11,7 @@ foreach ($name in @('cargo.exe','rustc.exe','rustdoc.exe')) {
 if ((Test-Path -LiteralPath (Join-Path $bin 'rustup.exe')) -or $bin -match '[\\/]\.cargo[\\/]bin$') { throw 'Do not pass a rustup shim directory.' }
 Set-Location $root
 $env:CARGO_HOME = Join-Path $root '.cargo-home'
+$env:CARGO = Join-Path $bin 'cargo.exe'
 $env:RUSTC = Join-Path $bin 'rustc.exe'
 $env:RUSTDOC = Join-Path $bin 'rustdoc.exe'
 $env:PATH = "$bin;$env:PATH"
@@ -30,7 +31,7 @@ if ($Mode -eq 'Check') {
   Invoke-Checked (Join-Path $bin 'cargo.exe') @('test','--locked','--manifest-path','src-tauri/Cargo.toml','--lib')
 } elseif ($Mode -eq 'Build') {
   $env:RUSTFLAGS = '-C target-feature=+crt-static'
-  Invoke-Checked 'npm.cmd' @('run','tauri','--','build','--no-bundle','--','--locked')
+  Invoke-Checked 'node' @('node_modules/@tauri-apps/cli/tauri.js','build','--runner',$env:CARGO,'--no-bundle','--','--locked')
 } else {
-  Invoke-Checked 'npm.cmd' @('run','tauri','--','dev','--','--locked')
+  Invoke-Checked 'node' @('node_modules/@tauri-apps/cli/tauri.js','dev','--runner',$env:CARGO,'--','--locked')
 }

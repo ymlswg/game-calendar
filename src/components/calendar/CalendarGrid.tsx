@@ -9,6 +9,7 @@ interface CalendarGridProps {
   selectedDate: Date;
   events: CalendarEvent[];
   onSelectDate(date: Date): void;
+  onInspectEvent?(event: CalendarEvent, date: Date): void;
 }
 
 const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
@@ -17,6 +18,7 @@ interface WeekEventSegment {
   event: CalendarEvent;
   startDate: Date;
   spanDays: number;
+  dayFraction: number;
   left: string;
   width: string;
   startOffset: number;
@@ -33,7 +35,7 @@ interface WeekEventLayout {
 
 const baseWeekHeight = 52;
 
-export function CalendarGrid({ today, startDate, selectedDate, events, onSelectDate }: CalendarGridProps) {
+export function CalendarGrid({ today, startDate, selectedDate, events, onSelectDate, onInspectEvent }: CalendarGridProps) {
   const weeks = getUpcomingWeeks(startDate);
 
   return (
@@ -71,7 +73,7 @@ export function CalendarGrid({ today, startDate, selectedDate, events, onSelectD
                     key={`${bar.event.id}-${bar.left}-${bar.width}`}
                     {...bar}
                     showLabel
-                    onInspectDate={onSelectDate}
+                    onInspectDate={(date) => onInspectEvent ? onInspectEvent(bar.event, date) : onSelectDate(date)}
                   />
                 ))}
               </div>
@@ -84,34 +86,41 @@ export function CalendarGrid({ today, startDate, selectedDate, events, onSelectD
 }
 
 export function getWeekEventSegments(events: CalendarEvent[], weekStart: Date, weekEnd: Date): WeekEventLayout {
+  const weekLength = daysBetween(weekStart, weekEnd) + 1;
+  // Use the clock printed in the event (official times are UTC+8), just as the
+  // editor does. Civil-day coordinates keep DST from stretching a calendar cell.
+  const position = (value: string, withClock: boolean) => {
+    const day = parseDate(value.slice(0, 10));
+    if (Number.isNaN(day.getTime())) return NaN;
+    const clock = withClock ? /T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(value) : null;
+    return daysBetween(weekStart, day) + (clock ? (+clock[1] * 3600 + +clock[2] * 60 + +(clock[3] || 0)) / 86400 : 0);
+  };
   const candidates = events
     .map((event) => {
       if (!event.startTime || event.timeInfo?.kind === "unscheduled") return null;
-      const start = startOfDay(parseDate(event.startTime.slice(0, 10)));
-      // Unknown duration is not a six-week duration: show only the known opening day.
-      const end = event.endTime && event.timeInfo?.kind !== "milestone" ? startOfDay(parseDate(event.endTime.slice(0, 10))) : start;
-      const overlaps = start <= weekEnd && end >= weekStart;
-
-      if (!overlaps) {
-        return null;
-      }
-
-      const segmentStart = start < weekStart ? weekStart : start;
-      const segmentEnd = end > weekEnd ? weekEnd : end;
-      const startOffset = daysBetween(weekStart, segmentStart);
-      const spanDays = daysBetween(segmentStart, addDays(segmentEnd, 1));
+      const duration = !!event.endTime && event.timeInfo?.kind !== "milestone";
+      const start = position(event.startTime, duration && !event.allDay);
+      // Date-only/all-day ends include that day; a timed end is an exclusive
+      // boundary, so midnight never creates another day's/week's segment.
+      const end = duration ? position(event.endTime!, !event.allDay) +
+        (event.allDay || !event.endTime!.includes("T") ? 1 : 0) : start + 1;
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end <= 0 || start >= weekLength) return null;
+      const startOffset = Math.max(0, start);
+      const endOffset = Math.min(weekLength, end);
+      const spanDays = endOffset - startOffset;
 
       return {
         event,
-        startDate: segmentStart,
+        startDate: addDays(startOfDay(weekStart), Math.floor(startOffset)),
         spanDays,
+        dayFraction: startOffset - Math.floor(startOffset),
         left: `${(startOffset / 7) * 100}%`,
         width: `${(spanDays / 7) * 100}%`,
         startOffset,
-        endOffset: startOffset + spanDays,
+        endOffset,
         lane: 0,
-        continuesBefore: start < weekStart,
-        continuesAfter: end > weekEnd
+        continuesBefore: start < 0,
+        continuesAfter: end > weekLength
       };
     })
     .filter((segment): segment is WeekEventSegment => Boolean(segment));

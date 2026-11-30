@@ -3,6 +3,7 @@ mod tray;
 mod window;
 mod official;
 mod game_activity;
+mod updater;
 
 use tauri::Manager;
 
@@ -27,18 +28,21 @@ pub fn run() {
         .manage(window::PanelRegions::default())
         .manage(window::WindowLock::default())
         .manage(game_activity::ActivityMonitor::default())
+        .manage(updater::Updater::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![]),
         ))
         .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Resized(_)) {
+            if matches!(window.label(), "main" | "sidebar") && matches!(event, tauri::WindowEvent::Resized(_)) {
                 let _ = crate::window::apply_native_window_shape(window);
             }
         })
         .invoke_handler(tauri::generate_handler![
             startup_diagnostic,
+            updater::check_app_update,
+            updater::install_app_update,
             db::list_events,
             db::upsert_event,
             db::delete_event,
@@ -49,10 +53,13 @@ pub fn run() {
             db::set_setting,
             db::export_backup,
             db::import_backup_json,
+            db::library::list_library_items,
+            db::library::upsert_library_item,
             window::load_window_state,
             window::save_window_state,
             window::set_window_locked,
             window::open_settings_panel
+            ,window::open_library
             ,window::set_panel_regions
             ,window::request_main
             ,official::fetch_official_news
@@ -68,6 +75,7 @@ pub fn run() {
             window::initialize_lock(app.handle()).map_err(std::io::Error::other)?;
             let config = app.config().app.windows[0].clone();
             tauri::WebviewWindowBuilder::from_config(app, &config)?
+                .disable_drag_drop_handler()
                 .inner_size(500.0, 640.0).min_inner_size(420.0, 320.0).max_inner_size(1400.0, 1600.0)
                 .minimizable(false).maximizable(false)
                 .data_directory(data.join("webview"))

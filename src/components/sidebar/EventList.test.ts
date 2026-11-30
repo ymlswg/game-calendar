@@ -26,6 +26,9 @@ describe("getActiveEvents", () => {
     expect(html).not.toContain("截止按");
     expect(formatEventNote({ ...event, sourceType: "manual" })).toBe(event.note);
     expect(formatEventNote({ ...event, note: "仅用户自定义备注" })).toBe("仅用户自定义备注");
+    expect(formatEventNote({ ...event, note: "国服 · UTC+8；开始时间按预计维护结束时间，实际开服可能调整。；我的提醒" })).toBe("预计开服时间；我的提醒");
+    expect(formatEventNote({ ...event, note: "国服 · UTC+8；官网尚未给出可确认的开始时刻，不绘制推测日期。；我的提醒" })).toBe("我的提醒");
+    expect(formatEventNote({ ...event, note: "国服 · UTC+8" })).toBe("");
   });
   it("groups games in preset order before sorting by end time", () => {
     const event = (id: string, gameName: string, endTime: string): CalendarEvent => ({

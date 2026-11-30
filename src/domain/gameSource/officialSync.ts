@@ -9,7 +9,7 @@ export interface NewsItem { cid: string; title: string; displayTime: number }
 import { Activity, parseActivities, resolveVersionEnd, VersionWindow } from "./officialParser";
 export { parseActivities } from "./officialParser";
 export type { Activity } from "./officialParser";
-export interface SyncReport { game: string; message: string; checkedAt: string; sourceUrl: string; ok: boolean;
+export interface SyncReport { game: string; message: string; summary?: string; checkedAt: string; sourceUrl: string; ok: boolean;
   issues?: { title: string; reason: string; text: string; sourceUrl: string }[] }
 
 // Decode only JSON data envelopes. Never execute scripts supplied by a news page.
@@ -57,8 +57,7 @@ export function activityEvent(activity: Activity, preset: GamePreset, sourceUrl:
     allDay: false, sourceType: "game_source", sourceUrl, gameName: preset.name, accentColor: preset.color,
     timeInfo: activity.timeInfo,
     syncStatus: "synced", createdAt: now, updatedAt: now,
-    note: ["国服 · UTC+8", activity.estimatedStart ? "开始时间按预计维护结束时间，实际开服可能调整。" : "",
-      activity.timeInfo?.kind === "unscheduled" ? "官网尚未给出可确认的开始时刻，不绘制推测日期。" : "",
+    note: ["国服 · UTC+8", activity.estimatedStart ? "预计开服时间" : "",
       activity.timeInfo?.endBasis || (activity.timeInfo?.kind === "open" && !activity.endTime) ? uncertainEndNote : ""].filter(Boolean).join("；")
   };
 }
@@ -147,11 +146,12 @@ export async function syncOfficialGames(presets: GamePreset[]): Promise<SyncRepo
           issues.push({ title: news.title, reason: "保存同步结果失败", text: String(error), sourceUrl: `${sourceUrl}/${news.cid}` });
         }
       }
-      const message = !candidates.length ? "近期未发现活动公告" : !recognized ? "未解析出明确时间，请核对官网" :
-        `${provider === "endfield" ? "活动／玩法开放（不含理智补给、签到、馈赠）" : "仅大型活动／版本更新"} · 已处理 ${updated} 项${pending ? ` · ${pending} 项日期未完整公布，已保留` : ""}${unresolved ? ` · ${unresolved} 处格式未识别（查看详情）` : ""}${failed ? ` · ${failed} 篇处理失败` : ""}`;
-      reports.push({ game: preset.name, message, sourceUrl, checkedAt: now.toISOString(), ok: recognized > 0 && failed === 0 && unresolved === 0, issues });
+      const summary = !candidates.length ? "暂无新公告" : failed === candidates.length ? "同步失败" : failed ? "部分同步失败" : !recognized || unresolved ? "活动时间待核对" : "同步完成";
+      const message = !candidates.length ? "暂无新公告" : !recognized ? "未识别活动时间" :
+        `已更新 ${updated} 项${pending ? ` · ${pending} 项日期待公布` : ""}${unresolved ? ` · ${unresolved} 处待核对` : ""}${failed ? ` · ${failed} 篇处理失败` : ""}`;
+      reports.push({ game: preset.name, message, summary, sourceUrl, checkedAt: now.toISOString(), ok: recognized > 0 && failed === 0 && unresolved === 0, issues });
     } catch (error) {
-      reports.push({ game: preset.name, sourceUrl, checkedAt: now.toISOString(), ok: false,
+      reports.push({ game: preset.name, sourceUrl, checkedAt: now.toISOString(), ok: false, summary: "同步失败",
         message: `${error instanceof Error ? error.message : String(error)}；已保留本地事项` });
     }
   }

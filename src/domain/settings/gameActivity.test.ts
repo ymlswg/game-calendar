@@ -1,4 +1,8 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { GameGroupHeading } from "../../components/sidebar/GameGroupHeading";
+import { buildEventGroups } from "../../components/sidebar/EventList";
 import { activityLabel, gameDay, parseLaunchArgs } from "./gameActivity";
 import { defaultWidgetSettings } from "./settings.service";
 
@@ -28,6 +32,19 @@ it("accepts a native-only monitor without requiring MuMu", () => {
   const nativeOnly = { ...game, desktop: { ...game.desktop, monitorPath: "", nativeMonitorPath: "C:\\Games\\Arknights.exe" } };
   expect(activityLabel(nativeOnly, { state: "seen", checkedDate: "2026-10-03", message: "" }, "2026-10-03", true)).toBe("今日已启动");
   expect(activityLabel({ ...nativeOnly, desktop: { ...nativeOnly.desktop, nativeMonitorPath: "" } }, undefined, "2026-10-03", true)).toBe("待配置");
+});
+it("keeps detection visible without a launch path, including days with no activities", () => {
+  const monitorOnly = { ...game, desktop: { ...game.desktop, game: { path: "", args: [] } } };
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+  try {
+    const html = renderToStaticMarkup(createElement(GameGroupHeading, { name: game.name, game: monitorOnly,
+      now: new Date("2026-10-03T12:00:00+08:00"), activity: { state: "seen", checkedDate: "2026-10-03", message: "" } }));
+    expect(html).toContain("今日已启动");
+    expect(html).not.toContain("未配置");
+    expect(html).toContain(`配置 ${game.name} 启动路径`);
+    expect(buildEventGroups([], [monitorOnly], true)).toHaveLength(1);
+    expect(buildEventGroups([], [monitorOnly], false)).toHaveLength(0);
+  } finally { vi.unstubAllGlobals(); }
 });
 it("preserves each launch argument and rejects non-string arrays", () => {
   expect(parseLaunchArgs('["--profile", "名字 有空格", "& literal"]')).toEqual(["--profile", "名字 有空格", "& literal"]);

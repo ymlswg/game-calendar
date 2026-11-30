@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "library",
+  "description": "Independent library window: events, close and open source links.",
+  "windows": ["library-*"],
+  "permissions": ["core:default", "core:window:allow-close", "core:window:allow-start-dragging", "core:window:allow-start-resize-dragging", "core:window:allow-toggle-maximize", "opener:default"]
+}

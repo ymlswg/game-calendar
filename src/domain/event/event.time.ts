@@ -16,11 +16,13 @@ export function formatCountdown(event: CalendarEvent, now: Date): string {
   if (event.timeInfo?.kind === "unscheduled") return "日期待公布";
   const start = new Date(event.startTime).getTime();
   const upcoming = start > now.getTime();
-  if (!upcoming && event.timeInfo?.kind === "milestone") return "今日更新";
+  if (!upcoming && event.timeInfo?.kind === "milestone") return event.sourceType === "game_source" ? "今日更新" : "今日事项";
   if (!upcoming && !event.endTime && event.timeInfo?.kind === "open") return event.timeInfo.endCondition === "version_end" ? "至本版本结束" : "结束日期待公布";
   const remaining = Math.max(0, (upcoming ? start : eventEnd(event)) - now.getTime());
   const hours = Math.floor(remaining / 3600000);
-  return `${upcoming ? "距开始" : event.timeInfo?.endBasis === "stamina_supply" ? "预计剩余" : "剩余"}${hours < 1 ? "不足1小时" : `${Math.floor(hours / 24)}天${hours % 24}小时`}`;
+  const days = Math.floor(hours / 24);
+  const duration = hours < 1 ? "不足1小时" : `${days ? `${days}天` : ""}${hours % 24 ? `${hours % 24}小时` : ""}`;
+  return `${upcoming ? "距开始" : event.timeInfo?.endBasis === "stamina_supply" ? "预计剩余" : "剩余"}${duration}`;
 }
 
 export function isEndingSoon(event: CalendarEvent, now: Date): boolean {

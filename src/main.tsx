@@ -1,8 +1,10 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { App } from "./app/App";
+import { LibraryWindow } from "./app/LibraryWindow";
 import "./styles/theme.css";
 import "./styles/globals.css";
+import "./styles/glass.css";
 import { invoke } from "@tauri-apps/api/core";
 
 if ("__TAURI_INTERNALS__" in window) {
@@ -14,6 +16,6 @@ if ("__TAURI_INTERNALS__" in window) {
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <App />
+    {new URLSearchParams(location.search).get("panel") === "library" ? <LibraryWindow /> : <App />}
   </React.StrictMode>
 );
