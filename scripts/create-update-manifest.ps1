@@ -15,7 +15,7 @@ if (Test-Path -LiteralPath $OutputDirectory) { throw 'Preserve the existing sign
 New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
 Copy-Item -LiteralPath $Executable -Destination "$OutputDirectory\desktop-calendar-widget.exe"
 $notes = Get-Content -Raw -LiteralPath "$root\docs\更新说明-$version.md"
-$notes = ($notes -split '\r?\n' | Where-Object { $_ -match '^- ' }) -join "`n"
+$notes = ($notes -split '\r?\n' | Where-Object { $_ -match '^- ' } | ForEach-Object { $_.Replace('**', '').Replace([string][char]96, '').TrimStart('-', ' ') }) -join "`n"
 $manifest = [ordered]@{
   format = 1
   version = $version
