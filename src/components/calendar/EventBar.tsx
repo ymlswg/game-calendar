@@ -57,7 +57,11 @@ export function EventBar({
       aria-label={`查看事项：${event.title}`}
       onClick={inspectPointerDate}
     >
-      {showLabel ? <span className="event-label">{event.title}{event.timeInfo?.kind === "open" && !event.endTime ? " · 开始" : ""}</span> : null}
+      {showLabel ? (
+        <span className="event-label">
+          {event.title.replace(/ · /g, " ·\u00a0")}{event.timeInfo?.kind === "open" && !event.endTime ? " ·\u00a0开始" : ""}
+        </span>
+      ) : null}
       <span className="sr-only">{event.title}</span>
     </button>
   );

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Lock, Settings, Unlock } from "lucide-react";
+import { FoldHorizontal, Lock, Settings, Unlock } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { IconButton } from "../common/IconButton";
 import { loadStoredWindowState, listenToNativeWindowChanges, listenToWindowMenuEvents, setNativeWindowLocked } from "../../tauri/windowClient";
 
-export function WindowControls({ onOpenSettings, onToggleAutostart, controls = true }: {
-  onOpenSettings(): void; onToggleAutostart(): void; controls?: boolean;
+export function WindowControls({ onOpenSettings, onToggleAutostart, onResetWidth, controls = true }: {
+  onOpenSettings(): void; onToggleAutostart(): void; onResetWidth?(): void; controls?: boolean;
 }) {
   const [locked, setLocked] = useState(false);
   const lockedRef = useRef(false);
@@ -43,6 +43,7 @@ export function WindowControls({ onOpenSettings, onToggleAutostart, controls = t
   }, [native]);
   return <>
     {controls ? <div className="window-controls">
+      {onResetWidth && <IconButton label="恢复默认宽度" onClick={onResetWidth}><FoldHorizontal size={16} strokeWidth={1.8} /></IconButton>}
       <IconButton label={locked ? "解锁窗口" : "锁定窗口"} title={locked ? "解锁两栏：拖动标题移动，拖动边缘缩放" : "锁定两栏的位置和尺寸"} onClick={toggle}>
         {locked ? <Lock size={16} strokeWidth={1.8} /> : <Unlock size={16} strokeWidth={1.8} />}
       </IconButton>

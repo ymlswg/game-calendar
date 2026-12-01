@@ -57,6 +57,7 @@ pub fn run() {
             db::library::upsert_library_item,
             window::load_window_state,
             window::save_window_state,
+            window::reset_calendar_width,
             window::set_window_locked,
             window::open_settings_panel
             ,window::open_library
@@ -76,7 +77,7 @@ pub fn run() {
             let config = app.config().app.windows[0].clone();
             tauri::WebviewWindowBuilder::from_config(app, &config)?
                 .disable_drag_drop_handler()
-                .inner_size(500.0, 640.0).min_inner_size(420.0, 320.0).max_inner_size(1400.0, 1600.0)
+                .inner_size(window::DEFAULT_CALENDAR_WIDTH_DIP, 640.0).min_inner_size(420.0, 320.0).max_inner_size(1400.0, 1600.0)
                 .minimizable(false).maximizable(false)
                 .data_directory(data.join("webview"))
                 .build()?;

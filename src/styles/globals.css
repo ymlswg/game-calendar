@@ -411,6 +411,7 @@ body[data-window-locked="false"] [data-resize-handle] {
 
 .event-bar {
   position: absolute;
+  container: event-bar / inline-size;
   z-index: 2;
   display: block;
   height: 18px;
@@ -484,16 +485,6 @@ body[data-window-locked="false"] [data-resize-handle] {
 }
 
 .event-bar.is-milestone::before { display: none; }
-.event-bar.is-milestone .event-label::before {
-  content: "";
-  display: inline-block;
-  width: 4px;
-  height: 4px;
-  margin-right: 4px;
-  vertical-align: 2px;
-  border-radius: 50%;
-  background: var(--event-color);
-}
 
 .event-bar:hover .event-label,
 .event-bar:focus-visible .event-label {
@@ -1407,7 +1398,6 @@ select option { background: #566171; color: white; }
 .is-detached .month-grid { flex: 1 0 auto; }
 .is-detached .weekday-row { flex-shrink: 0; }
 .is-detached .sidebar { overflow-y: auto; }
-.is-detached .calendar-header > [data-drag-handle] { padding-right: 80px; }
 .is-detached .calendar-header h1 { font-size: clamp(16px, 4.2vw, 24px); }
 .window-edges { position: fixed; inset: 0; pointer-events: none; z-index: 30; }
 .window-edge { position: absolute; pointer-events: auto; touch-action: none; }
@@ -1444,7 +1434,23 @@ select option { background: #566171; color: white; }
   text-overflow: ellipsis;
   left: min(0px, calc(var(--label-room, 100%) - var(--minimum-label-width)));
 }
-.event-bar.is-milestone .event-label { --minimum-label-width: 44px; }
+.event-bar.is-milestone .event-label {
+  inset-inline: 0;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  padding-inline: 1px;
+  text-align: center;
+}
+/* In a narrow day cell, reserve the first line for complete characters. */
+@container event-bar (max-width: 72px) {
+  .event-label {
+    padding-inline: 1px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+  }
+}
 .library-dialog { width: min(720px, calc(100vw - 24px)); }
 .preset-save-action { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
 .time-mode-control { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1495,6 +1501,7 @@ select option { background: #566171; color: white; }
   .sidebar-event.is-event-highlighted { animation: none; box-shadow: inset 0 0 0 1px rgba(220,255,253,.7); }
 }
 .app-update-section { padding-block: 14px; border-top: 1px solid rgba(255,255,255,.12); }
-.app-update-section .section-heading > button, .app-update-offer > button { display: inline-flex; align-items: center; gap: 6px; }
+.app-update-section .button { height: 30px; padding-inline: 10px; gap: 6px; }
+.app-update-section .button:disabled { opacity: .55; cursor: default; }
 .app-update-offer { margin-top: 12px; }
 .app-update-notes { white-space: pre-wrap; line-height: 1.65; font-size: 12px; margin: 8px 0 12px; }

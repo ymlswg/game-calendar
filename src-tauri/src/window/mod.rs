@@ -47,11 +47,11 @@ pub fn set_panel_regions(window: Window, rects: Vec<PanelRect>) -> Result<(), St
         .map_err(|e| e.to_string())
 }
 
-const CURRENT_PLACEMENT_VERSION: u32 = 4;
-const DEFAULT_WIDTH: u32 = 500;
-const DEFAULT_HEIGHT: u32 = 640;
-const MIN_STORED_WIDTH: u32 = 420;
-const MAX_STORED_WIDTH: u32 = 1400;
+// Older state describes a single window containing both panels.
+const SPLIT_PLACEMENT_VERSION: u32 = 4;
+pub const DEFAULT_CALENDAR_WIDTH_DIP: f64 = 500.0;
+const DEFAULT_SIDEBAR_WIDTH_DIP: f64 = 320.0;
+const DEFAULT_HEIGHT_DIP: f64 = 640.0;
 const EDGE_MARGIN: i32 = 18;
 const TASKBAR_CLEARANCE: i32 = 64;
 
@@ -95,8 +95,36 @@ pub fn initialize_lock(app: &AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn save_window_state(window: Window, mut state: WindowState) -> Result<(), String> {
     state.locked = window.state::<WindowLock>().0.load(std::sync::atomic::Ordering::Relaxed);
-    let mut state = sanitize_window_state(state);
-    if window.label() == "sidebar" { state.width = state.width.map(|width| width.max(300)); }
+    sanitize_window_size(&mut state, window.label(), window.scale_factor().map_err(|e| e.to_string())?);
+    write_window_state(window.app_handle(), window.label(), &state)
+}
+
+#[tauri::command]
+pub fn reset_calendar_width(window: Window) -> Result<(), String> {
+    if window.label() != "main" { return Err("请在日历窗口恢复宽度".into()); }
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let mut width = physical_pixels(DEFAULT_CALENDAR_WIDTH_DIP, scale);
+    let size = window.inner_size().map_err(|e| e.to_string())?;
+    let position = window.outer_position().map_err(|e| e.to_string())?;
+    let mut x = position.x;
+    if let Some(monitor) = window.current_monitor().map_err(|e| e.to_string())? {
+        let work = monitor.work_area();
+        width = width.min(work.size.width);
+        x = x.clamp(work.position.x, work.position.x + (work.size.width - width) as i32);
+    }
+    if size.width != width {
+        window.set_size(PhysicalSize::new(width, size.height)).map_err(|e| e.to_string())?;
+    }
+    if position.x != x {
+        window.set_position(PhysicalPosition::new(x, position.y)).map_err(|e| e.to_string())?;
+    }
+    let state = WindowState {
+        locked: window.state::<WindowLock>().0.load(std::sync::atomic::Ordering::Relaxed),
+        width: Some(window.outer_size().map_err(|e| e.to_string())?.width),
+        height: Some(size.height),
+        x: Some(x), y: Some(position.y),
+        placement_version: SPLIT_PLACEMENT_VERSION,
+    };
     write_window_state(window.app_handle(), window.label(), &state)
 }
 
@@ -187,32 +215,36 @@ pub fn apply_saved_window_state(app: &App) -> Result<(), Box<dyn std::error::Err
     for label in ["main", "sidebar"] {
     let Some(window) = app.get_webview_window(label) else { continue };
     let mut state = read_window_state(app.handle(), label)?.unwrap_or_default();
-    let needs_widget_placement = state.placement_version < CURRENT_PLACEMENT_VERSION;
+    let needs_widget_placement = state.placement_version < SPLIT_PLACEMENT_VERSION;
+    if !needs_widget_placement {
+        if let (Some(x), Some(y)) = (state.x, state.y) {
+            // Resolve scale on the saved monitor before applying its physical size.
+            window.set_position(PhysicalPosition::new(x, y))?;
+        }
+    }
+    let scale = window.scale_factor()?;
+    let default_width = physical_pixels(if label == "sidebar" { DEFAULT_SIDEBAR_WIDTH_DIP } else { DEFAULT_CALENDAR_WIDTH_DIP }, scale);
+    let default_height = physical_pixels(DEFAULT_HEIGHT_DIP, scale);
 
     if needs_widget_placement {
         state.locked = locked;
-        state.width = Some(if label == "sidebar" { 320 } else { DEFAULT_WIDTH });
-        state.height = Some(DEFAULT_HEIGHT);
-        state.placement_version = CURRENT_PLACEMENT_VERSION;
+        state.width = Some(default_width);
+        state.height = Some(default_height);
+        state.placement_version = SPLIT_PLACEMENT_VERSION;
     }
 
-    let stored_width = state.width.unwrap_or(DEFAULT_WIDTH);
-    let min_width = if label == "sidebar" { 300 } else { MIN_STORED_WIDTH };
-    let width = stored_width.clamp(min_width, MAX_STORED_WIDTH);
-    let width_was_sanitized = width != stored_width;
-    let height = state.height.unwrap_or(DEFAULT_HEIGHT).clamp(320, 1600);
-    state.width = Some(width);
+    sanitize_window_size(&mut state, label, scale);
+    let width = state.width.unwrap_or(default_width);
+    let height = state.height.unwrap_or(default_height);
     window.set_size(PhysicalSize::new(width, height))?;
 
-    if needs_widget_placement || width_was_sanitized {
+    if needs_widget_placement {
         let mut position = bottom_right_position(&window, width, height)?;
-        if label == "main" { position.x -= 332; }
+        if label == "main" { position.x -= physical_pixels(DEFAULT_SIDEBAR_WIDTH_DIP + 12.0, scale) as i32; }
         window.set_position(position)?;
         state.x = Some(position.x);
         state.y = Some(position.y);
         write_window_state(&app.handle(), label, &state)?;
-    } else if let (Some(x), Some(y)) = (state.x, state.y) {
-        window.set_position(PhysicalPosition::new(x, y))?;
     }
 
     // Keep restored windows reachable after monitor changes.
@@ -389,12 +421,14 @@ fn read_window_state(app: &AppHandle, label: &str) -> Result<Option<WindowState>
     Ok(Some(state))
 }
 
-fn sanitize_window_state(mut state: WindowState) -> WindowState {
-    state.width = state
-        .width
-        .map(|width| width.clamp(300, MAX_STORED_WIDTH));
-    state.height = state.height.map(|height| height.clamp(320, 1600));
-    state
+fn physical_pixels(logical: f64, scale: f64) -> u32 {
+    (logical * scale).round() as u32
+}
+
+fn sanitize_window_size(state: &mut WindowState, label: &str, scale: f64) {
+    let min_width = physical_pixels(if label == "sidebar" { 300.0 } else { 420.0 }, scale);
+    state.width = state.width.map(|w| w.clamp(min_width, physical_pixels(1400.0, scale)));
+    state.height = state.height.map(|h| h.clamp(physical_pixels(320.0, scale), physical_pixels(1600.0, scale)));
 }
 
 fn write_window_state(app: &AppHandle, label: &str, state: &WindowState) -> Result<(), String> {
@@ -409,18 +443,25 @@ mod tests {
 
     #[test]
     fn stored_window_width_is_clamped_before_persisting() {
-        let state = WindowState {
+        let mut state = WindowState {
             locked: false,
             x: Some(48),
             y: Some(148),
             width: Some(3856),
             height: Some(810),
-            placement_version: CURRENT_PLACEMENT_VERSION,
+            placement_version: SPLIT_PLACEMENT_VERSION,
         };
 
-        let sanitized = sanitize_window_state(state);
+        sanitize_window_size(&mut state, "main", 1.0);
 
-        assert_eq!(sanitized.width, Some(MAX_STORED_WIDTH));
-        assert_eq!(sanitized.height, Some(810));
+        assert_eq!(state.width, Some(1400));
+        assert_eq!(state.height, Some(810));
+    }
+
+    #[test]
+    fn physical_size_within_high_dpi_limits_is_retained() {
+        let mut state = WindowState { width: Some(2000), height: Some(1750), ..WindowState::default() };
+        sanitize_window_size(&mut state, "main", 1.5);
+        assert_eq!((state.width, state.height), (Some(2000), Some(1750)));
     }
 }

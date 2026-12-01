@@ -6,8 +6,10 @@ import { WidgetSettings } from "../../domain/settings/settings.types";
 import { Modal } from "../common/Modal";
 import { GameLaunchSettings } from "./GameLaunchSettings";
 import { AppUpdateSection } from "./AppUpdateSection";
+import type { useAppUpdate } from "./useAppUpdate";
 
 interface SettingsDialogProps {
+  appUpdate: ReturnType<typeof useAppUpdate>;
   open: boolean;
   focusGameId?: string;
   settings: WidgetSettings;
@@ -21,7 +23,7 @@ interface SettingsDialogProps {
   syncReports: SyncReport[];
 }
 
-export function SettingsDialog({ open, focusGameId, settings, onClose, onToggleAutostart, onExport, onImport, onSaveSettings, onSync, syncing, syncReports }: SettingsDialogProps) {
+export function SettingsDialog({ open, focusGameId, settings, onClose, onToggleAutostart, onExport, onImport, onSaveSettings, onSync, syncing, syncReports, appUpdate }: SettingsDialogProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [pendingImport, setPendingImport] = useState<{ name: string; json: string } | null>(null);
   const [message, setMessage] = useState("");
@@ -158,7 +160,7 @@ export function SettingsDialog({ open, focusGameId, settings, onClose, onToggleA
           <input ref={inputRef} className="sr-only" type="file" accept="application/json,.json" onChange={chooseImport} />
         </section>
 
-        <AppUpdateSection disabled={busy || syncing || !!pendingImport} dirty={dirty} onBusy={setBusy} />
+        <AppUpdateSection appUpdate={appUpdate} disabled={busy || syncing || !!pendingImport} dirty={dirty} onBusy={setBusy} />
 
         {pendingImport ? (
           <section className="import-confirmation">

@@ -6,6 +6,7 @@ import { CalendarView } from "../components/calendar/CalendarView";
 import { EventEditorDialog } from "../components/calendar/EventEditorDialog";
 import { Sidebar } from "../components/sidebar/Sidebar";
 import { SettingsDialog } from "../components/sidebar/SettingsDialog";
+import { useAppUpdate } from "../components/sidebar/useAppUpdate";
 import { StickyNoteEditorDialog } from "../components/sidebar/StickyNoteEditorDialog";
 import { StickyNoteList } from "../components/sidebar/StickyNoteList";
 import { LibraryDialog } from "../components/sidebar/LibraryDialog";
@@ -74,6 +75,7 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const appUpdate = useAppUpdate(native && panel === "main", setNotice);
   const panelRef = useRef<HTMLElement>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncReports, setSyncReports] = useState<SyncReport[]>([]);
@@ -326,7 +328,11 @@ export function App() {
         {error ? <div className="app-state app-error">{error}<button onClick={loadApplication}>重试</button></div> : null}
 
         {!isSidebar ? <CalendarView
-          windowControls={<WindowControls onOpenSettings={openSettings} onToggleAutostart={handleToggleAutostart} />}
+          windowControls={<WindowControls
+            onOpenSettings={openSettings}
+            onToggleAutostart={handleToggleAutostart}
+            onResetWidth={native ? () => { void invoke("reset_calendar_width").catch(cause => setNotice(String(cause))); } : undefined}
+          />}
           today={today}
           viewStart={viewStart}
           onNavigate={navigateCalendar}
@@ -403,6 +409,7 @@ export function App() {
         onSave={saveStickyNote}
       />
       <SettingsDialog
+        appUpdate={appUpdate}
         focusGameId={focusGameId}
         open={settingsOpen}
         settings={settings}

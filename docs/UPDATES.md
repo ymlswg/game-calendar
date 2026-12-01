@@ -23,7 +23,7 @@
 - game-calendar-update.json
 - game-calendar-update.json.sig
 
-上传完成后发布为正式版本，并设为 Latest。不要编辑已经发布的同版本文件；修复用新版本号发布。
+上传完成后发布为正式版本，并设为 Latest。同版本替换时，标签、安装包、签名清单和校验值须一起更新。原版按版本号判断更新，在 Release 说明中给出手动更新包。
 
 清单下载地址固定为：
 https://github.com/ymlswg/game-calendar/releases/latest/download/game-calendar-update.json
