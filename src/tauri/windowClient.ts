@@ -42,23 +42,10 @@ export async function growNativeCalendar(logicalDelta: number) {
   ]);
   const available = monitor ? monitor.workArea.position.y + monitor.workArea.size.height - position.y - 8 * scale : 1600 * scale;
   const height = Math.max(size.height, Math.min(Math.round(size.height + logicalDelta * scale), Math.floor(available), 1600 * scale));
-  if (height > size.height) await appWindow.setSize(new PhysicalSize(size.width, height));
-}
-
-export async function saveNativeWindowState(locked: boolean) {
-  if (!isTauriRuntime()) return;
-  const appWindow = getCurrentWindow();
-  const [position, size] = await Promise.all([appWindow.outerPosition(), appWindow.outerSize()]);
-  await invoke("save_window_state", {
-    state: {
-      locked,
-      x: position.x,
-      y: position.y,
-      width: size.width,
-      height: size.height,
-      placementVersion: 4
-    }
-  });
+  if (height > size.height) {
+    await appWindow.setSize(new PhysicalSize(size.width, height));
+    await invoke("remember_calendar_height");
+  }
 }
 
 export async function openSettingsPanel() {
@@ -90,27 +77,6 @@ export async function setAutostartEnabled(enabled: boolean) {
   if (enabled) await enable();
   else await disable();
   return enabled;
-}
-
-export async function listenToNativeWindowChanges(getLocked: () => boolean): Promise<() => void> {
-  if (!isTauriRuntime()) return () => {};
-  const appWindow = getCurrentWindow();
-  let timeout: number | undefined;
-  const persist = () => {
-    window.clearTimeout(timeout);
-    timeout = window.setTimeout(() => {
-      saveNativeWindowState(getLocked()).catch(console.error);
-    }, 260);
-  };
-  const [unlistenMoved, unlistenResized] = await Promise.all([
-    appWindow.onMoved(persist),
-    appWindow.onResized(persist)
-  ]);
-  return () => {
-    window.clearTimeout(timeout);
-    unlistenMoved();
-    unlistenResized();
-  };
 }
 
 export async function listenToWindowMenuEvents(handlers: {

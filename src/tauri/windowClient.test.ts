@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { growNativeCalendar } from "./windowClient";
 
 const fixture = vi.hoisted(() => ({ label: "main", height: 700, y: 100, scale: 1, bottom: 1200, setSize: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ label: fixture.label, outerSize: async () => ({width: 487, height: fixture.height}),
     outerPosition: async () => ({x: 50, y: fixture.y}), scaleFactor: async () => fixture.scale, setSize: fixture.setSize }),

@@ -3,7 +3,7 @@ import { FoldHorizontal, Lock, Settings, Unlock } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { IconButton } from "../common/IconButton";
-import { loadStoredWindowState, listenToNativeWindowChanges, listenToWindowMenuEvents, setNativeWindowLocked } from "../../tauri/windowClient";
+import { loadStoredWindowState, listenToWindowMenuEvents, setNativeWindowLocked } from "../../tauri/windowClient";
 
 export function WindowControls({ onOpenSettings, onToggleAutostart, onResetWidth, controls = true }: {
   onOpenSettings(): void; onToggleAutostart(): void; onResetWidth?(): void; controls?: boolean;
@@ -23,7 +23,6 @@ export function WindowControls({ onOpenSettings, onToggleAutostart, onResetWidth
     const keep = (dispose: () => void) => cancelled ? dispose() : disposers.push(dispose);
     void loadStoredWindowState().then(state => { if (!cancelled) updateLock(state?.locked ?? false); }).catch(console.error);
     if (native) void listen<boolean>("window-lock-changed", event => updateLock(event.payload)).then(keep);
-    void listenToNativeWindowChanges(() => lockedRef.current).then(keep);
     if (controls) void listenToWindowMenuEvents({ onToggleLock: toggle, onSettings: onOpenSettings, onAutostart: onToggleAutostart }).then(keep);
     return () => { cancelled = true; disposers.forEach(dispose => dispose()); };
   }, [onOpenSettings, onToggleAutostart, controls, native]);

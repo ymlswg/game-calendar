@@ -56,7 +56,7 @@ pub fn run() {
             db::library::list_library_items,
             db::library::upsert_library_item,
             window::load_window_state,
-            window::save_window_state,
+            window::remember_calendar_height,
             window::reset_calendar_width,
             window::set_window_locked,
             window::open_settings_panel

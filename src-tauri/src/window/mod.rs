@@ -7,6 +7,8 @@ mod glass;
 #[cfg(windows)]
 mod desktop;
 
+mod placement;
+
 #[derive(Default)]
 pub struct PanelRegions(std::sync::Mutex<std::collections::HashMap<String, Vec<PanelRect>>>);
 #[derive(Default)]
@@ -52,8 +54,6 @@ const SPLIT_PLACEMENT_VERSION: u32 = 4;
 pub const DEFAULT_CALENDAR_WIDTH_DIP: f64 = 500.0;
 const DEFAULT_SIDEBAR_WIDTH_DIP: f64 = 320.0;
 const DEFAULT_HEIGHT_DIP: f64 = 640.0;
-const EDGE_MARGIN: i32 = 18;
-const TASKBAR_CLEARANCE: i32 = 64;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowState {
@@ -93,10 +93,11 @@ pub fn initialize_lock(app: &AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn save_window_state(window: Window, mut state: WindowState) -> Result<(), String> {
-    state.locked = window.state::<WindowLock>().0.load(std::sync::atomic::Ordering::Relaxed);
-    sanitize_window_size(&mut state, window.label(), window.scale_factor().map_err(|e| e.to_string())?);
-    write_window_state(window.app_handle(), window.label(), &state)
+pub fn remember_calendar_height(window: Window) -> Result<(), String> {
+    if window.label() != "main" { return Ok(()); }
+    let mut state = read_window_state(window.app_handle(), "main")?.unwrap_or_default();
+    state.height = Some(window.outer_size().map_err(|e| e.to_string())?.height);
+    write_window_state(window.app_handle(), "main", &state)
 }
 
 #[tauri::command]
@@ -208,69 +209,47 @@ pub fn open_settings_panel(window: Window) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+fn restore_primary_layout(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(monitor) = app.primary_monitor()? else { return Ok(()) };
+    let work = monitor.work_area();
+    if work.size.width == 0 || work.size.height == 0 { return Ok(()); }
+    let saved = [
+        read_window_state(app, "main")?.unwrap_or_default(),
+        read_window_state(app, "sidebar")?.unwrap_or_default(),
+    ];
+    let mut states = saved.clone();
+    placement::on_primary(&mut states, work, monitor.scale_factor());
+    for ((label, state), previous) in ["main", "sidebar"].into_iter().zip(states).zip(saved) {
+        let Some(window) = app.get_webview_window(label) else { continue };
+        let position = PhysicalPosition::new(state.x.unwrap(), state.y.unwrap());
+        let size = PhysicalSize::new(state.width.unwrap(), state.height.unwrap());
+        // Move onto the target display before applying physical dimensions at its DPI.
+        if window.outer_position()? != position { window.set_position(position)?; }
+        if window.outer_size()? != size { window.set_size(size)?; }
+        if window.outer_position()? != position { window.set_position(position)?; }
+        if previous.placement_version < SPLIT_PLACEMENT_VERSION {
+            write_window_state(app, label, &state)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn apply_saved_window_state(app: &App) -> Result<(), Box<dyn std::error::Error>> {
-    let main_state = read_window_state(app.handle(), "main")?.unwrap_or_default();
-    let locked = main_state.locked;
-    app.state::<WindowLock>().0.store(locked, std::sync::atomic::Ordering::Relaxed);
+    let locked = app.state::<WindowLock>().0.load(std::sync::atomic::Ordering::Relaxed);
+    restore_primary_layout(app.handle())?;
     for label in ["main", "sidebar"] {
-    let Some(window) = app.get_webview_window(label) else { continue };
-    let mut state = read_window_state(app.handle(), label)?.unwrap_or_default();
-    let needs_widget_placement = state.placement_version < SPLIT_PLACEMENT_VERSION;
-    if !needs_widget_placement {
-        if let (Some(x), Some(y)) = (state.x, state.y) {
-            // Resolve scale on the saved monitor before applying its physical size.
-            window.set_position(PhysicalPosition::new(x, y))?;
+        let Some(window) = app.get_webview_window(label) else { continue };
+        window.set_resizable(!locked)?;
+        #[cfg(windows)]
+        {
+            install_frameless_handler(&window).map_err(std::io::Error::other)?;
+            desktop::install(window.hwnd()?).map_err(std::io::Error::other)?;
+            if let Err(error) = glass::initialize(window.hwnd()?) {
+                eprintln!("桌面磨砂不可用，使用透明面板: {error}");
+            }
         }
+        apply_webview_window_shape(&window).map_err(std::io::Error::other)?;
     }
-    let scale = window.scale_factor()?;
-    let default_width = physical_pixels(if label == "sidebar" { DEFAULT_SIDEBAR_WIDTH_DIP } else { DEFAULT_CALENDAR_WIDTH_DIP }, scale);
-    let default_height = physical_pixels(DEFAULT_HEIGHT_DIP, scale);
-
-    if needs_widget_placement {
-        state.locked = locked;
-        state.width = Some(default_width);
-        state.height = Some(default_height);
-        state.placement_version = SPLIT_PLACEMENT_VERSION;
-    }
-
-    sanitize_window_size(&mut state, label, scale);
-    let width = state.width.unwrap_or(default_width);
-    let height = state.height.unwrap_or(default_height);
-    window.set_size(PhysicalSize::new(width, height))?;
-
-    if needs_widget_placement {
-        let mut position = bottom_right_position(&window, width, height)?;
-        if label == "main" { position.x -= physical_pixels(DEFAULT_SIDEBAR_WIDTH_DIP + 12.0, scale) as i32; }
-        window.set_position(position)?;
-        state.x = Some(position.x);
-        state.y = Some(position.y);
-        write_window_state(&app.handle(), label, &state)?;
-    }
-
-    // Keep restored windows reachable after monitor changes.
-    if let Some(monitor) = window.current_monitor()?.or(window.primary_monitor()?) {
-        let work = monitor.work_area();
-        let size = window.outer_size()?;
-        let size = PhysicalSize::new(size.width.min(work.size.width), size.height.min(work.size.height));
-        window.set_size(size)?;
-        let position = window.outer_position()?;
-        window.set_position(PhysicalPosition::new(position.x.clamp(work.position.x, work.position.x + (work.size.width - size.width) as i32), position.y.clamp(work.position.y, work.position.y + (work.size.height - size.height) as i32)))?;
-    }
-    window.set_resizable(!locked)?;
-    #[cfg(windows)]
-    install_frameless_handler(window.hwnd()?).map_err(std::io::Error::other)?;
-    #[cfg(windows)]
-    {
-        desktop::install(window.hwnd()?).map_err(std::io::Error::other)?;
-        // Older Windows versions may not support the compositor backdrop.
-        // Keep the usable translucent CSS panels instead of aborting startup.
-        if let Err(error) = glass::initialize(window.hwnd()?) {
-            eprintln!("桌面磨砂不可用，使用透明面板: {error}");
-        }
-    }
-    apply_webview_window_shape(&window).map_err(std::io::Error::other)?;
-    }
-
     Ok(())
 }
 
@@ -323,12 +302,27 @@ fn set_native_window_shape(
 }
 
 #[cfg(windows)]
-fn install_frameless_handler(hwnd: windows::Win32::Foundation::HWND) -> Result<(), String> {
+struct FrameContext {
+    window: tauri::WebviewWindow,
+    started: std::time::Instant,
+}
+
+#[cfg(windows)]
+const LAYOUT_TIMER: usize = 0xCA15;
+
+#[cfg(windows)]
+fn install_frameless_handler(window: &tauri::WebviewWindow) -> Result<(), String> {
     use windows::Win32::UI::{Shell::SetWindowSubclass, WindowsAndMessaging::*};
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?;
     unsafe {
         // Clear the hard region once; Composition draws the smooth edge.
         let _ = windows::Win32::Graphics::Gdi::SetWindowRgn(hwnd, None, true);
-        if !SetWindowSubclass(hwnd, Some(frameless_proc), 0xCA1, 0).as_bool() {
+        let context = Box::into_raw(Box::new(FrameContext {
+            window: window.clone(),
+            started: std::time::Instant::now(),
+        }));
+        if !SetWindowSubclass(hwnd, Some(frameless_proc), 0xCA1, context as usize).as_bool() {
+            drop(Box::from_raw(context));
             return Err("无法安装窗口边框处理器".into());
         }
         SetWindowPos(
@@ -352,7 +346,7 @@ unsafe extern "system" fn frameless_proc(
     wparam: windows::Win32::Foundation::WPARAM,
     lparam: windows::Win32::Foundation::LPARAM,
     id: usize,
-    _data: usize,
+    data: usize,
 ) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::{
         Foundation::LRESULT,
@@ -365,8 +359,40 @@ unsafe extern "system" fn frameless_proc(
         WM_NCCALCSIZE if wparam.0 != 0 => LRESULT(0),
         WM_NCPAINT => LRESULT(0),
         WM_NCACTIVATE => LRESULT(1),
+        WM_EXITSIZEMOVE => {
+            let ctx = &*(data as *const FrameContext);
+            let mut rect = windows::Win32::Foundation::RECT::default();
+            if GetWindowRect(hwnd, &mut rect).is_ok() {
+                let app = ctx.window.app_handle();
+                let state = WindowState {
+                    locked: app.state::<WindowLock>().0.load(std::sync::atomic::Ordering::Relaxed),
+                    x: Some(rect.left), y: Some(rect.top),
+                    width: Some(rect.left.abs_diff(rect.right)), height: Some(rect.top.abs_diff(rect.bottom)),
+                    placement_version: SPLIT_PLACEMENT_VERSION,
+                };
+                if let Err(error) = write_window_state(app, ctx.window.label(), &state) {
+                    eprintln!("保存窗口位置失败: {error}");
+                }
+            }
+            DefSubclassProc(hwnd, msg, wparam, lparam)
+        }
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE if msg == WM_DISPLAYCHANGE || wparam.0 == SPI_SETWORKAREA.0 as usize => {
+            let ctx = &*(data as *const FrameContext);
+            if ctx.window.label() == "main" && ctx.started.elapsed().as_secs() < 90 {
+                SetTimer(Some(hwnd), LAYOUT_TIMER, 750, None);
+            }
+            DefSubclassProc(hwnd, msg, wparam, lparam)
+        }
+        WM_TIMER if wparam.0 == LAYOUT_TIMER => {
+            let _ = KillTimer(Some(hwnd), LAYOUT_TIMER);
+            let app = (&*(data as *const FrameContext)).window.app_handle().clone();
+            if let Err(error) = restore_primary_layout(&app) { eprintln!("恢复主屏布局失败: {error}"); }
+            LRESULT(0)
+        }
         WM_NCDESTROY => {
+            let _ = KillTimer(Some(hwnd), LAYOUT_TIMER);
             let _ = RemoveWindowSubclass(hwnd, Some(frameless_proc), id);
+            drop(Box::from_raw(data as *mut FrameContext));
             DefSubclassProc(hwnd, msg, wparam, lparam)
         }
         _ => DefSubclassProc(hwnd, msg, wparam, lparam),
@@ -381,26 +407,6 @@ pub fn apply_native_window_shape(_window: &tauri::Window) -> Result<(), String> 
 #[cfg(not(windows))]
 fn apply_webview_window_shape(_window: &tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
-}
-
-fn bottom_right_position(
-    window: &tauri::WebviewWindow,
-    width: u32,
-    height: u32,
-) -> Result<PhysicalPosition<i32>, Box<dyn std::error::Error>> {
-    let monitor = window
-        .current_monitor()?
-        .or(window.primary_monitor()?)
-        .ok_or("No monitor is available")?;
-    let origin = monitor.position();
-    let size = monitor.size();
-    let x = origin.x + size.width as i32 - width as i32 - EDGE_MARGIN;
-    let y = origin.y + size.height as i32 - height as i32 - TASKBAR_CLEARANCE;
-
-    Ok(PhysicalPosition::new(
-        x.max(origin.x + EDGE_MARGIN),
-        y.max(origin.y + EDGE_MARGIN),
-    ))
 }
 
 fn state_file(app: &AppHandle, label: &str) -> Result<PathBuf, String> {
@@ -434,7 +440,11 @@ fn sanitize_window_size(state: &mut WindowState, label: &str, scale: f64) {
 fn write_window_state(app: &AppHandle, label: &str, state: &WindowState) -> Result<(), String> {
     let path = state_file(app, label)?;
     let raw = serde_json::to_string_pretty(state).map_err(|error| error.to_string())?;
-    fs::write(path, raw).map_err(|error| error.to_string())
+    use std::io::Write;
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    temp.write_all(raw.as_bytes()).map_err(|e| e.to_string())?;
+    temp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[cfg(test)]
